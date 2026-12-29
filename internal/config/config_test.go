@@ -84,6 +84,33 @@ func TestValidateErrors(t *testing.T) {
 	}
 }
 
+func TestValidateBedrock(t *testing.T) {
+	t.Parallel()
+	const model = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+	for name, tc := range map[string]struct {
+		provider ProviderConfig
+		ok       bool
+	}{
+		"profile":       {ProviderConfig{Name: "Bedrock", Model: model}, true},
+		"profile ARN":   {ProviderConfig{Name: "bedrock", Model: "arn:aws:bedrock:us-east-1:123456789012:inference-profile/" + model}, true},
+		"wrong model":   {ProviderConfig{Name: "bedrock", Model: "us.amazon.nova-lite-v1:0"}, false},
+		"bad region":    {ProviderConfig{Name: "bedrock", Model: model, AWSRegion: "us-east-1.example.com/path"}, false},
+		"other service": {ProviderConfig{Name: "anthropic", Model: model, AWSRegion: "us-east-1"}, false},
+		"custom URL":    {ProviderConfig{Name: "bedrock", Model: model, BaseURL: "https://proxy.invalid"}, false},
+		"helper":        {ProviderConfig{Name: "bedrock", Model: model, Auth: &AuthConfig{Type: AuthTypeExec, Command: "echo key"}}, false},
+		"file":          {ProviderConfig{Name: "bedrock", Model: model, Auth: &AuthConfig{Type: AuthTypeFile}}, false},
+		"ant profile":   {ProviderConfig{Name: "bedrock", Model: model, Auth: &AuthConfig{Type: AuthTypeProfile}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{Provider: tc.provider}
+			if err := cfg.Validate(); (err == nil) != tc.ok {
+				t.Fatalf("Validate() error = %v, want valid = %v", err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestValidateAuthFields(t *testing.T) {
 	t.Parallel()
 

@@ -11,10 +11,31 @@ ccgate は各 PermissionRequest を provider LLM (default: Claude Haiku) に投�
 | `anthropic`     | `anthropic-sdk-go` | `claude-haiku-5-5`               |
 | `openai`        | `openai-go`        | (`provider.model` で明示指定が必要) |
 | `gemini`        | Gemini の OpenAI 互換 endpoint 経由で `openai-go` | (同じく明示指定が必要) |
+| `bedrock`       | `anthropic-sdk-go` と AWS SigV4 | (`provider.model` で明示指定が必要) |
+
+## Amazon Bedrock
+
+AWS の認証情報で Claude に権限リクエストを判定させるには、対象ツールの[設定ファイル](configuration.md)で `provider` ブロック全体を指定します。
+
+```jsonnet
+{
+  provider: {
+    name: 'bedrock',
+    aws_region: 'us-east-1',
+    model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+  },
+}
+```
+
+[構造化出力](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)に対応した Claude のモデル ID または推論プロファイルを選び、対象のモデル、プロファイル、推論先のモデルに `bedrock:InvokeModel` を許可してください。この例は米国内のクロスリージョン推論です。判定ごとに Bedrock Runtime の利用料金がかかります。Claude と同じ `reasoning_effort` 設定を使えます。
+
+[AWS SDK の認証情報プロバイダーチェーン](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html)を使うため、環境変数、`AWS_PROFILE`、ウェブ ID、IAM ロールを利用できます。IAM Identity Center を使う場合は、事前に `aws sso login --profile my-profile` を実行し、フックを起動する環境で `AWS_PROFILE=my-profile` を設定してください。`aws_region` を省略すると、`AWS_REGION` や共有設定ファイルのリージョンが使われます。
+
+SDK がリージョンから接続先を決めて SigV4 で署名します。`base_url` と `auth` は設定できません。Anthropic SDK が IAM ロールより優先する `AWS_BEARER_TOKEN_BEDROCK` は解除してください。この変数が設定されている場合や認証情報を取得できない場合、Bedrock がアクセスを拒否した場合は、`fallthrough_strategy: 'allow'` でも元のツールの確認画面に戻ります。
 
 ## Provider の切り替え
 
-任意の layer で `provider.name` (必要なら `provider.model` も) を書き換え、対応する API キー (下の [API キー](#api-キー) 参照) を export してください。キーが見つからない場合 ccgate は上流ツールの確認画面に fallthrough するので、 provider 切替で hook が壊れることはありません。
+API キーを使う場合、任意の layer で `provider.name` (必要なら `provider.model` も) を書き換え、対応する API キー (下の [API キー](#api-キー) 参照) を export してください。キーが見つからない場合 ccgate は上流ツールの確認画面に fallthrough するので、 provider 切替で hook が壊れることはありません。
 
 OpenAI の `gpt-6-luna` の場合:
 
@@ -61,7 +82,7 @@ tool 呼び出し 1 件の分類に reasoning は要らないので、ccgate は
 
 `provider.reasoning_effort` は provider をまたいだ 1 つの設定で、それぞれの API が表現できる範囲で最も少ない reasoning を要求します。
 
-| 値 | `openai` | `gemini` | `anthropic` |
+| 値 | `openai` | `gemini` | `anthropic` / `bedrock` |
 |---|---|---|---|
 | 未指定 (= `none`) | `reasoning_effort: "none"` | `reasoning_effort: "minimal"` | `thinking: {type: "disabled"}` |
 | `""` | 何も送らない | 何も送らない | 何も送らない |

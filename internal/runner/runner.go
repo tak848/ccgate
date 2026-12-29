@@ -42,6 +42,7 @@ import (
 	"github.com/tak848/ccgate/internal/keystore"
 	"github.com/tak848/ccgate/internal/llm"
 	"github.com/tak848/ccgate/internal/llm/anthropic"
+	"github.com/tak848/ccgate/internal/llm/bedrock"
 	"github.com/tak848/ccgate/internal/llm/gemini"
 	"github.com/tak848/ccgate/internal/llm/openai"
 	"github.com/tak848/ccgate/internal/metrics"
@@ -59,6 +60,8 @@ const PermissionModePlan = "plan"
 // credential_source slot with the keystore-managed values in
 // metrics.Entry so the field has a uniform meaning.
 const credentialSourceProfile = "profile"
+
+const credentialSourceAWS = "aws"
 
 // HookInput is the on-the-wire JSON Claude Code and Codex CLI both
 // deliver to the PermissionRequest hook. Fields that only one of the
@@ -435,7 +438,7 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 	}
 	// kind != "" means resolveAPIKey produced a fallthrough classifier
 	// (no_apikey / unknown_provider / credential_unavailable). The
-	// auth.type=profile success path returns kind="" with an empty
+	// profile and Bedrock success paths return kind="" with an empty
 	// apiKey because the SDK resolves credentials itself, so the
 	// previous `apiKey == ""` guard would have short-circuited it.
 	if kind != "" {
@@ -462,6 +465,12 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 	client := clientFactory(providerName, cfg.Provider, apiKey, baseURL)
 	res, err := client.Decide(ctx, p)
 	if err != nil {
+		if errors.Is(err, bedrock.ErrCredentialsUnavailable) {
+			slog.Warn("AWS credentials unavailable, falling through",
+				"kind", llm.FallthroughKindCredentialUnavailable,
+				"reason", "aws_credentials", "source", credentialSourceAWS)
+			return llm.Decision{}, false, llm.FallthroughKindCredentialUnavailable, "aws_credentials", credentialSourceAWS, res.Usage, nil
+		}
 		// auth.type=profile preflight / load / auto-login failures
 		// surface as a typed sentinel from anthropic.Client. Catch
 		// them BEFORE the 401/403 router so the failure routes into
@@ -496,14 +505,9 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 		// as a normal API error and let the existing exit-1 path
 		// run.
 		//
-		// We do not split 401 vs 403 by error code: ccgate's
-		// supported provider paths (anthropic-sdk-go, openai-go,
-		// gemini via openai-compat) report credential rejection on
-		// 401 in practice, and we do not have any provider-specific
-		// 403 classifier for the codes that AWS-style proxies emit
-		// (Bedrock support is a separate piece of work, see #62).
-		if status, ok := providerAuthStatus(err); ok && cfg.Provider.Auth != nil {
-			if cfg.Provider.Auth.Type == config.AuthTypeExec {
+		// Bedrock can also reject the role's permission on the model.
+		if status, ok := providerAuthStatus(err); ok && (cfg.Provider.Auth != nil || source == credentialSourceAWS) {
+			if cfg.Provider.Auth != nil && cfg.Provider.Auth.Type == config.AuthTypeExec {
 				invalidateAuthCache(cfg.Provider, ro.cacheTarget, providerName, baseURL)
 			}
 			// Deliberately do NOT log the raw err string. Both
@@ -668,10 +672,7 @@ func errorEnvelopeMessage(rawJSON string) string {
 //
 // We deliberately do not parse the SDK error's body for a code-name
 // classifier (e.g. AWS `ExpiredTokenException`). ccgate's supported
-// provider paths (anthropic-sdk-go, openai-go, gemini via
-// openai-compat) all surface credential rejection as 401, and the
-// only other 401/403 source we anticipate today is the mostly
-// theoretical Bedrock-via-OpenAI-compat case tracked under #62. A
+// provider paths include Bedrock, which can report 403. A
 // blanket "401 or 403 ⇒ credential rejected" is the same rule that
 // shipped before the auth.* refactor and matches the conservative
 // "rotate sooner rather than later" failure mode.
@@ -842,13 +843,14 @@ func redactedUserMessage(user string) string {
 //
 // The order is fixed:
 //
-//  1. provider.auth (auth.type=exec / auth.type=file) via
+//  1. Bedrock delegates to the AWS credential chain without a key.
+//  2. provider.auth (auth.type=exec / auth.type=file) via
 //     internal/keystore. Configured-but-failing helpers fall through
 //     with credential_unavailable rather than silently dropping back
 //     to env vars (silent fallback would mask helper bugs).
-//  2. CCGATE_<PROVIDER>_API_KEY then <PROVIDER>_API_KEY for the
+//  3. CCGATE_<PROVIDER>_API_KEY then <PROVIDER>_API_KEY for the
 //     known providers; anything else returns unknown_provider.
-//  3. Nothing set: no_apikey for the known providers.
+//  4. Nothing set: no_apikey for the known providers.
 //
 // Unknown providers short-circuit BEFORE the auth branch runs.
 // Otherwise a typo like provider.name = "opena1" with an
@@ -859,7 +861,7 @@ func redactedUserMessage(user string) string {
 // provider name is unrecognised.
 //
 // Returns (key, fallthroughKind, reason, source, err). On success
-// `key` is non-empty and `fallthroughKind` is empty; on
+// `fallthroughKind` is empty and SDK-managed providers need no key. On
 // fallthrough-class outcomes `key` is empty and the caller emits
 // the upstream prompt without exiting 1. `err` is only set when
 // keystore.Resolve produced one (used for log enrichment, not for
@@ -868,6 +870,9 @@ func resolveAPIKey(ctx context.Context, p config.ProviderConfig, providerName, t
 	if !isKnownProvider(providerName) {
 		slog.Info("unknown provider, falling through", "provider", providerName)
 		return "", llm.FallthroughKindUnknownProvider, "", "", nil
+	}
+	if providerName == "bedrock" {
+		return "", "", "", credentialSourceAWS, nil
 	}
 
 	if p.Auth != nil {
@@ -938,7 +943,7 @@ func resolveAPIKey(ctx context.Context, p config.ProviderConfig, providerName, t
 // real key to.
 func isKnownProvider(name string) bool {
 	switch name {
-	case "anthropic", "openai", "gemini":
+	case "anthropic", "openai", "gemini", "bedrock":
 		return true
 	}
 	return false
@@ -947,6 +952,8 @@ func isKnownProvider(name string) bool {
 func newProviderClient(providerName string, p config.ProviderConfig, apiKey, baseURL string) llm.Provider {
 	effort := p.GetReasoningEffort()
 	switch providerName {
+	case "bedrock":
+		return &bedrock.Client{Region: p.AWSRegion, ReasoningEffort: effort}
 	case "openai":
 		return &openai.Client{APIKey: apiKey, BaseURL: baseURL, ReasoningEffort: effort}
 	case "gemini":
