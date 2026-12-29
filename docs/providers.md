@@ -46,6 +46,8 @@ and `auth`. Unset `AWS_BEARER_TOKEN_BEDROCK` for this provider because the
 Anthropic SDK would use it instead of the role. If it is set, credentials are
 unavailable or Bedrock denies access, ccgate leaves the decision to the normal
 permission prompt, even with `fallthrough_strategy: 'allow'`.
+Only a complete assistant reply ending in `end_turn` is eligible for a
+Bedrock decision. Interrupted replies and tool turns are unusable.
 
 ## Switching providers
 

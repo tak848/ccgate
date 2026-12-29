@@ -46,12 +46,18 @@ func TestBedrockDecision(t *testing.T) {
 		profile  bool
 		status   int
 		stop     string
+		userRole bool
 		wantKind string
 	}{
 		"region override and temporary credentials":    {region: "us-east-1", status: 200, stop: "end_turn"},
 		"environment region and named profile":         {profile: true, status: 200, stop: "end_turn"},
 		"denied role leaves the decision to the user":  {status: 403, wantKind: llm.FallthroughKindCredentialUnavailable},
 		"cut-off decision cannot be promoted to allow": {status: 200, stop: "max_tokens", wantKind: llm.FallthroughKindAPIUnusable},
+		"unfinished response":                          {status: 200, wantKind: llm.FallthroughKindAPIUnusable},
+		"tool turn is not a decision":                  {status: 200, stop: "tool_use", wantKind: llm.FallthroughKindAPIUnusable},
+		"unexpected response role":                     {status: 200, stop: "end_turn", userRole: true, wantKind: llm.FallthroughKindAPIUnusable},
+		"context window limit":                         {status: 200, stop: "model_context_window_exceeded", wantKind: llm.FallthroughKindAPIUnusable},
+		"paused model turn":                            {status: 200, stop: "pause_turn", wantKind: llm.FallthroughKindAPIUnusable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			isolateAWS(t)
@@ -120,6 +126,9 @@ func TestBedrockDecision(t *testing.T) {
 					t.Fatalf("invalid InvokeModel body or schema order: %+v", body)
 				}
 				reply := `{"type":"message","role":"assistant","stop_reason":"` + tc.stop + `","usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"text","text":"{\"reason\":\"read\",\"behavior\":\"allow\",\"deny_message\":\"\"}"}]}`
+				if tc.userRole {
+					reply = strings.Replace(reply, `"role":"assistant"`, `"role":"user"`, 1)
+				}
 				if tc.status == 403 {
 					reply = `{"message":"not authorized"}`
 				}

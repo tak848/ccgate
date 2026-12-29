@@ -33,6 +33,8 @@ AWS の認証情報で Claude に権限リクエストを判定させるには�
 
 SDK がリージョンから接続先を決めて SigV4 で署名します。`base_url` と `auth` は設定できません。Anthropic SDK が IAM ロールより優先する `AWS_BEARER_TOKEN_BEDROCK` は解除してください。この変数が設定されている場合や認証情報を取得できない場合、Bedrock がアクセスを拒否した場合は、`fallthrough_strategy: 'allow'` でも元のツールの確認画面に戻ります。
 
+Bedrock の判定には、アシスタントの応答が `end_turn` で完了した場合のみ、その内容を使います。途中で切れた応答やツール呼び出しは判定に使いません。
+
 ## Provider の切り替え
 
 API キーを使う場合、任意の layer で `provider.name` (必要なら `provider.model` も) を書き換え、対応する API キー (下の [API キー](#api-キー) 参照) を export してください。キーが見つからない場合 ccgate は上流ツールの確認画面に fallthrough するので、 provider 切替で hook が壊れることはありません。

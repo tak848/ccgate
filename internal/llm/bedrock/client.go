@@ -75,7 +75,7 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 	client := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return anthropic.DecideWithOptions(ctx, p, c.ReasoningEffort,
+	return anthropic.DecideOnBedrock(ctx, p, c.ReasoningEffort,
 		option.WithHTTPClient(client),
 		option.WithHeader("anthropic-version", "bedrock-2023-05-31"),
 		sdkbedrock.WithConfig(cfg),
