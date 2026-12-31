@@ -16,6 +16,9 @@ permissions: {}
 # that other workflows can write to.
 cache-mode: none
 
+# The App private keys live in AWS KMS and never reach these jobs. The IAM roles
+# that may sign with them trust only this file on main with the release
+# environment, so renaming either one breaks the token steps.
 jobs:
   # Creates or updates the release pull request. When the pushed commit is a
   # merged release pull request, tags it instead and outputs the tag.
@@ -25,6 +28,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      id-token: write # assume the KMS signer role
     environment:
       name: release
       deployment: false
@@ -41,10 +45,11 @@ jobs:
       # that the token only covers the repository this runs in.
       - name: Generate release App token
         id: release-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: suzuki-shunsuke/create-github-app-token-aws-kms@b4a29a5f1cd6ea2b633d6ee6d9806dbce26493cf # v0.0.3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          kms-key-id: ${{ vars.RELEASE_APP_KMS_KEY_ARN }}
+          role-to-assume: ${{ vars.RELEASE_APP_SIGNER_ROLE_ARN }}
           permission-contents: write
           permission-pull-requests: write
           permission-issues: read
@@ -63,6 +68,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      id-token: write # assume the KMS signer role and sign the attestation
+      attestations: write
     environment:
       name: release
       deployment: false
@@ -79,10 +86,11 @@ jobs:
           cache: false
       - name: Generate Homebrew tap App token
         id: tap-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: suzuki-shunsuke/create-github-app-token-aws-kms@b4a29a5f1cd6ea2b633d6ee6d9806dbce26493cf # v0.0.3
         with:
           client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
-          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          kms-key-id: ${{ vars.HOMEBREW_TAP_APP_KMS_KEY_ARN }}
+          role-to-assume: ${{ vars.HOMEBREW_TAP_APP_SIGNER_ROLE_ARN }}
           owner: tak848
           repositories: homebrew-tap
           permission-contents: write
@@ -92,3 +100,8 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ env.RELEASE_TAG }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ steps.tap-token.outputs.token }}
+      # Build provenance: `gh attestation verify <archive> -R tak848/ccgate`
+      # shows the commit and workflow that built an archive.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
