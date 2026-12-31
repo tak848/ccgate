@@ -1,32 +1,92 @@
 name: release
 on:
   push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-permissions:
-  contents: write
+    branches: [main]
+  # Recovery path: build and publish an existing tag whose release did not finish.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (e.g. v1.2.3)"
+        required: true
+        type: string
+
+permissions: {}
+
+# Release jobs hold write credentials, so they neither restore nor save caches
+# that other workflows can write to.
+cache-mode: none
+
 jobs:
+  # Creates or updates the release pull request. When the pushed commit is a
+  # merged release pull request, tags it instead and outputs the tag.
+  tagpr:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment:
+      name: release
+      deployment: false
+    # Queue instead of cancelling: a cancelled run could be the one that tags.
+    concurrency:
+      group: tagpr
+      queue: max
+    outputs:
+      tag: ${{ steps.tagpr.outputs.tag }}
+    steps:
+      # Pull requests opened with GITHUB_TOKEN need a manual approval before the
+      # required checks run, so tagpr uses its own App.
+      - name: Generate release App token
+        id: release-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: tagpr
+        uses: Songmu/tagpr@73186501bab29a71f1a712b7b2268ee84ba29ed4 # v1.22.1
+        env:
+          GITHUB_TOKEN: ${{ steps.release-token.outputs.token }}
+
   goreleaser:
+    needs: tagpr
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.tagpr.outputs.tag != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+    environment:
+      name: release
+      deployment: false
+    env:
+      RELEASE_TAG: ${{ inputs.tag || needs.tagpr.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
+        with:
+          cache: false
       - name: Generate Homebrew tap App token
         id: tap-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
           private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
           owner: tak848
           repositories: homebrew-tap
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: release --clean
+          permission-contents: write
+          permission-pull-requests: write
+      - run: mise exec -- goreleaser release --clean
         env:
+          GORELEASER_CURRENT_TAG: ${{ env.RELEASE_TAG }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ steps.tap-token.outputs.token }}

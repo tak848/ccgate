@@ -28,42 +28,18 @@ archives:
           - zip
 release:
   prerelease: auto
-  # Maintainer drafts a release in the GitHub UI before tagging
-  # (breaking-change notes / migration tips / GitHub-auto-generated
-  # "What's Changed" PR list). goreleaser then attaches the build
-  # artifacts to that draft and appends its commit-grouped changelog
-  # below the maintainer's body. Default `mode: keep-existing` would
-  # throw away the auto changelog entirely; we want both.
+  # Hand-written notes are optional: a draft release titled with the next tag
+  # is picked up here, and the generated notes go below its body. The default
+  # `mode: keep-existing` would drop the generated notes in that case.
   use_existing_draft: true
   mode: append
+  # Lets a rerun replace assets that a failed run left on the draft.
+  replace_existing_artifacts: true
 checksum:
   name_template: checksums.txt
 changelog:
-  sort: asc
-  use: github
-  groups:
-    - title: Breaking Changes
-      regexp: '^.*!:'
-      order: 0
-    - title: Features
-      regexp: '^feat'
-      order: 1
-    - title: Bug Fixes
-      regexp: '^fix'
-      order: 2
-    - title: Refactoring
-      regexp: '^refactor'
-      order: 3
-    - title: Others
-      order: 999
-  filters:
-    exclude:
-      - '^test'
-      - '^ci'
-      # docs and chore are kept: breaking-change migration notes often
-      # land on docs / chore commits, and dropping them silently from
-      # release notes hides them from users. Maintainers should still
-      # cross-check release notes against CHANGELOG.md before tagging.
+  # GitHub's generated release notes, configured by .github/release.yml.
+  use: github-native
 brews:
   - name: ccgate
     repository:
