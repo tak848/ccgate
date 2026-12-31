@@ -36,7 +36,9 @@ jobs:
       tag: ${{ steps.tagpr.outputs.tag }}
     steps:
       # Pull requests opened with GITHUB_TOKEN need a manual approval before the
-      # required checks run, so tagpr uses its own App.
+      # required checks run, so tagpr uses the release App. The App can be
+      # installed on several repositories: leave owner and repositories unset, so
+      # that the token only covers the repository this runs in.
       - name: Generate release App token
         id: release-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
