@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 	"unsafe"
 
@@ -70,8 +71,7 @@ func killTreeWindows(root uint32) error {
 		pids = append(pids, pid)
 		queue = append(queue, parents[pid]...)
 	}
-	for i := len(pids) - 1; i >= 0; i-- {
-		pid := pids[i]
+	for _, pid := range slices.Backward(pids) {
 		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
 		if err != nil {
 			continue // already gone or insufficient rights
