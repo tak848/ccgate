@@ -32,6 +32,10 @@ description = "Run go vet + golangci-lint"
 depends = ["vet"]
 run = "golangci-lint run ./..."
 
+[tasks.fix-check]
+description = "Fail if go fix would change anything (apply with: go fix ./...)"
+run = "go fix -diff ./..."
+
 [tasks.fmt]
 description = "Apply gofmt + goimports via golangci-lint"
 run = "golangci-lint fmt ./..."

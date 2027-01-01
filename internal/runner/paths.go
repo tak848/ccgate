@@ -106,7 +106,7 @@ func extractBashPaths(cwd string, command string) []string {
 // quoting.
 func fallbackBashPaths(cwd, command string) []string {
 	var out []string
-	for _, word := range strings.Fields(command) {
+	for word := range strings.FieldsSeq(command) {
 		if looksLikePathToken(word) {
 			out = append(out, resolvePath(cwd, expandHome(word)))
 		}
