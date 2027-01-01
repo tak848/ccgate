@@ -1,3 +1,7 @@
+# Older releases cannot read mise.lock (before 2026.11.15), or drop other
+# platforms from it when the global config sets lockfile_platforms.
+min_version = "2026.12.8"
+
 [tools]
 go = "1.27.3"
 "aqua:golangci/golangci-lint" = "2.15.0"
