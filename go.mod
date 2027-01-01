@@ -1,18 +1,18 @@
 module github.com/tak848/ccgate
 
-go 1.27.3
+go 1.27.5
 
 require (
-	github.com/alecthomas/kong v1.16.1
-	github.com/anthropics/anthropic-sdk-go/v2 v2.3.0
-	github.com/gofrs/flock v0.13.1
+	github.com/alecthomas/kong v1.17.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
+	github.com/gofrs/flock v0.13.2
 	github.com/google/go-jsonnet v0.22.0
 	github.com/invopop/jsonschema v0.14.0
 	github.com/openai/openai-go/v4 v4.16.1
 	github.com/pb33f/ordered-map/v2 v2.3.2
-	golang.org/x/sys v0.49.0
-	golang.org/x/term v0.47.0
-	mvdan.cc/sh/v3 v3.14.1
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
@@ -32,6 +32,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.33.0 // indirect
 	go.opentelemetry.io/otel/trace v1.33.0 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/sync v0.23.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	sigs.k8s.io/yaml v1.4.0 // indirect
 )
