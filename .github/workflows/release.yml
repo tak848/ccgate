@@ -83,6 +83,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
         with:
+          version: 2026.12.22
           cache: false
       - name: Generate Homebrew tap App token
         id: tap-token
