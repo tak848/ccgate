@@ -23,6 +23,8 @@ jobs:
           version: 2026.12.22
       - run: mise run vet
       - run: mise run test
+      # Runs per OS because go fix skips files excluded by build constraints.
+      - run: mise run fix-check
 
   lint:
     runs-on: ubuntu-latest
