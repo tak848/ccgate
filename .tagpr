@@ -1,0 +1,9 @@
+# tagpr keeps the release pull request up to date and tags the merge commit.
+# GoReleaser (.github/workflows/release.yml) owns everything after the tag.
+[tagpr]
+	releaseBranch = main
+	vPrefix = true
+	# The version comes from the Git tag, which GoReleaser embeds in the binary.
+	versionFile = -
+	changelog = false
+	release = false
