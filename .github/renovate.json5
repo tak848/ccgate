@@ -10,7 +10,12 @@
     ":prHourlyLimitNone",
   ],
   rangeStrategy: "bump",
-  postUpdateOptions: ["gomodTidy"],
+  // gomodUpdateImportPaths rewrites the imports on a Go major update (v3 -> v4).
+  // Without it, the PR only adds the new module to go.mod and nothing uses it.
+  postUpdateOptions: ["gomodTidy", "gomodUpdateImportPaths"],
+  // Pins github.com/marwan-at-work/mod, which does the rewrite. The default is
+  // @latest. Renovate does not update this pin.
+  constraints: { gomodMod: "v0.10.0" },
   minimumReleaseAge: "3 days",
   labels: ["renovate"],
   prConcurrentLimit: 0,
