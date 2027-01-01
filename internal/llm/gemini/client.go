@@ -6,6 +6,7 @@ package gemini
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/tak848/ccgate/internal/llm"
 	"github.com/tak848/ccgate/internal/llm/openai"
@@ -20,8 +21,7 @@ const DefaultBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai/
 var ErrNoAPIKey = errors.New("gemini: no API key set (CCGATE_GEMINI_API_KEY / GEMINI_API_KEY)")
 
 // Client implements llm.Provider against the Gemini OpenAI-compatible
-// endpoint. APIKey is required; BaseURL overrides the default endpoint
-// for testing.
+// endpoint. APIKey is required; BaseURL overrides the default endpoint.
 type Client struct {
 	APIKey  string
 	BaseURL string
@@ -29,6 +29,9 @@ type Client struct {
 	// ReasoningEffort is forwarded to the OpenAI-compatible endpoint
 	// as `reasoning_effort`. Empty omits it.
 	ReasoningEffort string
+
+	// HTTPClient is handed to openai.Client as is.
+	HTTPClient *http.Client
 }
 
 // Decide delegates to openai.Client pointed at the Gemini endpoint.
@@ -44,6 +47,7 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		APIKey:          c.APIKey,
 		BaseURL:         baseURL,
 		ReasoningEffort: reasoningEffort(c.ReasoningEffort),
+		HTTPClient:      c.HTTPClient,
 	}
 	return inner.Decide(ctx, p)
 }

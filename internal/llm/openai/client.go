@@ -9,13 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
-	openaigo "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/shared"
+	openaigo "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/shared"
 
 	"github.com/tak848/ccgate/internal/llm"
 )
@@ -42,6 +43,11 @@ type Client struct {
 	// a reasoning model with no effort set falls back to its own
 	// default (medium for GPT-5.6).
 	ReasoningEffort string
+
+	// HTTPClient replaces the SDK's default HTTP client when set.
+	// Requests to an http:// loopback address do not use it: the SDK
+	// sends those over its own direct connection.
+	HTTPClient *http.Client
 }
 
 // Decide sends a single classification request and parses the
@@ -60,9 +66,16 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 	opts := []option.RequestOption{
 		option.WithAPIKey(c.APIKey),
 		option.WithMaxRetries(maxRetries),
+		// The SDK refuses to send an API key over http:// by default.
+		// This lifts that for localhost and loopback IPs only, where a
+		// proxy or an LLM on the same machine listens.
+		option.WithUnsafeAllowHTTP(),
 	}
 	if c.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(c.BaseURL))
+	}
+	if c.HTTPClient != nil {
+		opts = append(opts, option.WithHTTPClient(c.HTTPClient))
 	}
 	client := openaigo.NewClient(opts...)
 

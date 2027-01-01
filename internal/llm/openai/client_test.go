@@ -16,7 +16,7 @@ import (
 // the reply.
 func newMockOpenAIServer(t *testing.T, captured *map[string]any, finishReason, content string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request body: %v", err)
@@ -39,9 +39,13 @@ func newMockOpenAIServer(t *testing.T, captured *map[string]any, finishReason, c
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
-	t.Cleanup(srv.Close)
-	return srv
 }
+
+// testBaseURL never leaves the process: the client returned by
+// newMockOpenAIServer's Client method sends every request to the mock
+// server. Setting it keeps an OPENAI_BASE_URL in the environment from
+// changing what the tests exercise.
+const testBaseURL = "https://llm.example/v1"
 
 func testPrompt() llm.Prompt {
 	return llm.Prompt{
@@ -86,7 +90,7 @@ func TestDecideRequestShape(t *testing.T) {
 			var body map[string]any
 			srv := newMockOpenAIServer(t, &body, "stop", `{"reason":"ok","behavior":"allow"}`)
 
-			c := &Client{APIKey: "test-key", BaseURL: srv.URL, ReasoningEffort: tc.effort}
+			c := &Client{APIKey: "test-key", BaseURL: testBaseURL, HTTPClient: srv.Client(), ReasoningEffort: tc.effort}
 			if _, err := c.Decide(context.Background(), testPrompt()); err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -148,7 +152,7 @@ func TestDecideResultClassification(t *testing.T) {
 			var body map[string]any
 			srv := newMockOpenAIServer(t, &body, tc.finishReason, tc.content)
 
-			c := &Client{APIKey: "test-key", BaseURL: srv.URL}
+			c := &Client{APIKey: "test-key", BaseURL: testBaseURL, HTTPClient: srv.Client()}
 			res, err := c.Decide(context.Background(), testPrompt())
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
@@ -167,6 +171,25 @@ func TestDecideResultClassification(t *testing.T) {
 				t.Errorf("DenyMessage = %q, want %q", res.Output.DenyMessage, tc.wantDenyMsg)
 			}
 		})
+	}
+}
+
+// TestDecidePlaintextLoopback covers a base_url such as
+// http://localhost:4000/v1, which the SDK rejects unless told otherwise.
+// Start puts the server on a real loopback port because the SDK sends
+// these requests over its own connection, not through HTTPClient.
+func TestDecidePlaintextLoopback(t *testing.T) {
+	var body map[string]any
+	srv := newMockOpenAIServer(t, &body, "stop", `{"reason":"ok","behavior":"allow"}`)
+	srv.Start()
+
+	c := &Client{APIKey: "test-key", BaseURL: srv.URL}
+	res, err := c.Decide(context.Background(), testPrompt())
+	if err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	if res.Output.Behavior != llm.BehaviorAllow {
+		t.Errorf("Behavior = %q, want %q", res.Output.Behavior, llm.BehaviorAllow)
 	}
 }
 

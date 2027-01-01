@@ -39,7 +39,7 @@ func TestReasoningEffortReachesTheWire(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var body map[string]any
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Errorf("decode request body: %v", err)
 					http.Error(w, "bad body", http.StatusBadRequest)
@@ -59,9 +59,8 @@ func TestReasoningEffortReachesTheWire(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(resp)
 			}))
-			t.Cleanup(srv.Close)
 
-			c := &Client{APIKey: "test-key", BaseURL: srv.URL, ReasoningEffort: tc.effort}
+			c := &Client{APIKey: "test-key", HTTPClient: srv.Client(), ReasoningEffort: tc.effort}
 			p := llm.Prompt{Model: "gemini-test", System: "s", User: `{"tool_name":"Bash"}`, TimeoutMS: 5_000}
 			if _, err := c.Decide(context.Background(), p); err != nil {
 				t.Fatalf("Decide: %v", err)
