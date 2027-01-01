@@ -35,7 +35,7 @@ import (
 	"time"
 
 	anthropicsdk "github.com/anthropics/anthropic-sdk-go/v2"
-	openaisdk "github.com/openai/openai-go/v3"
+	openaisdk "github.com/openai/openai-go/v4"
 
 	"github.com/tak848/ccgate/internal/config"
 	"github.com/tak848/ccgate/internal/gitutil"
