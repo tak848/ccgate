@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	openaigo "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/packages/param"
+	openaigo "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/packages/param"
 
 	"github.com/tak848/ccgate/internal/llm"
 )
