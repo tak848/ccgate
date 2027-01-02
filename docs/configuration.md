@@ -121,6 +121,25 @@ ccgate codex  metrics --days 7         # same shape, codex side
 ccgate devin  metrics --days 7         # same shape, devin side
 ```
 
+### Outcomes
+
+The report starts with every request split into groups that add up to the total:
+
+| Row              | JSON (`outcomes`)        | Meaning                                                                                              |
+|------------------|--------------------------|------------------------------------------------------------------------------------------------------|
+| `LLM allowed`    | `llm_allow`              | The LLM returned `allow`.                                                                            |
+| `LLM denied`     | `llm_deny`               | The LLM returned `deny`.                                                                             |
+| `LLM was unsure` | `llm_unsure.total`       | The LLM returned `fallthrough`. The indented rows say what happened next.                            |
+| `auto-allowed`   | `llm_unsure.auto_allowed` | `fallthrough_strategy=allow` allowed it.                                                            |
+| `auto-denied`    | `llm_unsure.auto_denied` | `fallthrough_strategy=deny` denied it.                                                               |
+| `passed upstream` | `llm_unsure.passed_upstream` | The AI tool handled it, usually with its permission prompt.                                     |
+| `Not judged`     | `not_judged`             | There was no verdict, for example because of missing credentials. `not_judged_by_kind` counts each `ft_kind`. |
+| `Errors`         | `errors`                 | The request ended in an error.                                                                       |
+
+To see how often the LLM could not decide, use `LLM was unsure`: the `Fall` column leaves out the requests that `fallthrough_strategy` decided. In the top fallthrough commands, `[N auto-allowed]` marks those requests (`forced_allow` / `forced_deny` in JSON).
+
+`possibly_incomplete` is `true` when log rotation may have removed entries of the period.
+
 ### Daily table columns
 
 | Column      | Meaning                                                                                                  |

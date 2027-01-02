@@ -84,7 +84,7 @@ func TestBuildReportAutomationRateEmpty(t *testing.T) {
 	// Create an empty file (no entries).
 	writeEntries(t, path, nil)
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestBuildReportAutomationRateWithError(t *testing.T) {
 		{Timestamp: now, ToolName: "Bash", Decision: "error", Error: "boom", ElapsedMS: 20},
 		{Timestamp: now, ToolName: "Bash", Decision: "fallthrough", FallthroughKind: "llm", ElapsedMS: 30},
 	})
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestBuildReportDetailsTopFallback(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: tc.detailsIn})
+			report, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: tc.detailsIn})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +187,7 @@ func TestBuildReportExcludesUserInteractionFromAggregates(t *testing.T) {
 		{Timestamp: now, ToolName: "AskUserQuestion", Decision: "fallthrough", FallthroughKind: "user_interaction", ElapsedMS: 0},
 	})
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestToolInputTop(t *testing.T) {
 		{Timestamp: now, ToolName: "Bash", Decision: "deny",
 			ToolInput: ToolInputFields{Command: "rm -rf /"}, ElapsedMS: 1},
 	})
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestToolInputTop(t *testing.T) {
 	}
 
 	// DetailsTop=2 must slice the ranked list to the top 2 entries.
-	rep2, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 2})
+	rep2, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestToolInputTopTieBreaker(t *testing.T) {
 	}
 	writeEntries(t, path, entries)
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 20})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestToolInputTopLegacyEntries(t *testing.T) {
 	writeRawJSONLines(t, path, []string{legacyLine})
 	writeRawJSONLines(t, rotatedPath, []string{legacyLine})
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestBuildReportForcedAggregation(t *testing.T) {
 			ToolInput: ToolInputFields{Command: "forced allow cmd"}, ElapsedMS: 1},
 	})
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

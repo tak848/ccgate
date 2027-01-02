@@ -26,7 +26,7 @@ func TestBuildReport(t *testing.T) {
 
 	writeEntries(t, path, entries)
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestBuildReportFiltersOldEntries(t *testing.T) {
 
 	writeEntries(t, path, entries)
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestBuildReportCredentialFailures(t *testing.T) {
 			ElapsedMS: 5},
 	})
 
-	report, _, err := buildReport([]string{path}, ReportOptions{Days: 7})
+	report, err := buildReport([]string{path}, ReportOptions{Days: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
