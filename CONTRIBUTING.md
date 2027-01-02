@@ -44,6 +44,8 @@ The report keeps the two kinds of wrong verdicts apart, because allowing somethi
 
 Cases in this repository are made up. Do not copy commands or conversations from real sessions into them. When you fix a wrong decision, add a case for it, and add its opposite when one exists: the same command with a conversation that makes the other verdict right.
 
+In a pull request that can change decisions, the `eval` workflow measures the base and the head once a maintainer approves the run. The result is in the job summary. It does not run for pull requests from forks.
+
 ## Releasing
 
 [tagpr](https://github.com/Songmu/tagpr) keeps a release pull request open while `main` has unreleased changes. Merging it tags the merge commit, and the same workflow run builds and publishes the release with GoReleaser.
