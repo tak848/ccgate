@@ -44,6 +44,7 @@ func orderedKeys(t *testing.T, obj json.RawMessage) []string {
 // upgrade changing how it serializes json.RawMessage values nested in a
 // map[string]any -- which would silently revert order to alphabetical.
 func TestOutputSchemaWireOrder(t *testing.T) {
+	t.Parallel()
 	m, err := llm.OutputSchemaMap()
 	if err != nil {
 		t.Fatalf("OutputSchemaMap: %v", err)

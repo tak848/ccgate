@@ -46,6 +46,8 @@ func (f *fakeProvider) Decide(_ context.Context, _ llm.Prompt) (llm.Result, erro
 // case requires CCGATE_OPENAI_API_KEY to be present, and Go forbids
 // using t.Setenv from a parallel test (siblings would race the
 // restore). Sequential is fine — the matrix is fast.
+//
+//nolint:paralleltest // sets CCGATE_OPENAI_API_KEY and XDG_CACHE_HOME
 func TestDecideProviderErrorMatrix(t *testing.T) {
 	t.Setenv("CCGATE_OPENAI_API_KEY", "sk-fake")
 
@@ -186,6 +188,7 @@ func buildTestConfig(t *testing.T, authType string) config.Config {
 // provider_auth branch. Both end up labeled with credentialSource
 // "profile" so the metrics column stays uniform.
 func TestDecideProfileFallthrough(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		err            error
 		wantKind       string
@@ -213,6 +216,7 @@ func TestDecideProfileFallthrough(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			cfg := buildTestConfig(t, "profile")
 			fake := &fakeProvider{err: tc.err}
 			ro := runtimeOptions{

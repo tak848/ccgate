@@ -15,6 +15,7 @@ import (
 // the default has to arrive as "minimal" or the provider is unusable
 // out of the box.
 func TestReasoningEffortReachesTheWire(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		effort     string
 		wantEffort any // nil = the key must be absent
@@ -38,6 +39,7 @@ func TestReasoningEffortReachesTheWire(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var body map[string]any
 			srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -80,6 +82,7 @@ func TestReasoningEffortReachesTheWire(t *testing.T) {
 }
 
 func TestDecideWithoutAPIKey(t *testing.T) {
+	t.Parallel()
 	c := &Client{}
 	if _, err := c.Decide(context.Background(), llm.Prompt{Model: "gemini-test"}); err == nil {
 		t.Fatal("Decide with no API key returned nil error")

@@ -45,6 +45,7 @@ func orderedKeys(t *testing.T, obj json.RawMessage) []string {
 // json.RawMessage schema value, which would silently revert order to
 // alphabetical and reintroduce decide-before-reason.
 func TestOutputSchemaWireOrder(t *testing.T) {
+	t.Parallel()
 	raw, err := llm.OutputSchemaRaw()
 	if err != nil {
 		t.Fatalf("OutputSchemaRaw: %v", err)

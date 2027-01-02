@@ -45,6 +45,7 @@ func orderedPropertyKeys(t *testing.T, obj json.RawMessage) []string {
 // decision before its reasoning. reason MUST come first. The check runs
 // against both producers, marshaling the map exactly as an SDK would.
 func TestOutputSchemaPropertyOrder(t *testing.T) {
+	t.Parallel()
 	wantOrder := []string{"reason", "behavior", "deny_message"}
 
 	producers := map[string]func() ([]byte, error){
@@ -63,6 +64,7 @@ func TestOutputSchemaPropertyOrder(t *testing.T) {
 
 	for name, produce := range producers {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			data, err := produce()
 			if err != nil {
 				t.Fatalf("produce schema: %v", err)
@@ -97,6 +99,7 @@ func TestOutputSchemaPropertyOrder(t *testing.T) {
 // TestOutputSchemaBehaviorEnum verifies behavior is constrained to the
 // three valid decisions so the model cannot return an out-of-band value.
 func TestOutputSchemaBehaviorEnum(t *testing.T) {
+	t.Parallel()
 	raw, err := OutputSchemaRaw()
 	if err != nil {
 		t.Fatalf("OutputSchemaRaw: %v", err)

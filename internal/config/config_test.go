@@ -767,9 +767,8 @@ func fakeLoadOptions(home string) LoadOptions {
 }
 
 func TestLoadFallsBackToEmbedDefaultsWhenNoGlobalConfig(t *testing.T) {
-	// t.Setenv is incompatible with t.Parallel.
+	t.Parallel()
 	dir := t.TempDir()
-	setHomeEnv(t, dir)
 
 	lr, err := Load(fakeLoadOptions(dir), "")
 	if err != nil {
@@ -784,6 +783,7 @@ func TestLoadFallsBackToEmbedDefaultsWhenNoGlobalConfig(t *testing.T) {
 }
 
 func TestLoadLayerSemantics(t *testing.T) {
+	t.Parallel()
 	// fakeLoadOptions seeds the embedded layer with
 	// allow=["default-allow"] and deny=["default-deny"]; each test
 	// layers a global config on top with a different shape so the
@@ -847,7 +847,7 @@ func TestLoadLayerSemantics(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			// t.Setenv is incompatible with t.Parallel.
+			t.Parallel()
 			dir := t.TempDir()
 			fakeDir := filepath.Join(dir, ".fake")
 			if err := os.MkdirAll(fakeDir, 0o755); err != nil {
@@ -856,7 +856,6 @@ func TestLoadLayerSemantics(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(fakeDir, BaseConfigName), []byte(tc.global), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			setHomeEnv(t, dir)
 
 			lr, err := Load(fakeLoadOptions(dir), "")
 			if err != nil {
@@ -886,6 +885,7 @@ func TestLoadLayerSemantics(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // sets HOME, which git reads
 func TestLoadInheritsMainWorktreeLocalConfig(t *testing.T) {
 	// fakeLoadOptions seeds embed defaults with deny=["default-deny"]
 	// and points ProjectLocalRelativePaths at ".fake/ccgate.local.jsonnet".

@@ -30,19 +30,12 @@ func helperScript(t *testing.T, body string) string {
 	return path
 }
 
-// withCacheRoot points $XDG_CACHE_HOME at a fresh tempdir so cache
-// files cannot leak between tests or between this test run and the
-// developer's real cache. cachePath() honours XDG_CACHE_HOME when
-// it's an absolute path, which is exactly what we need.
-func withCacheRoot(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", root)
-	return root
-}
-
-func opts(cmd string) Options {
+// opts returns Options for a helper command. Tests pass a fresh tempdir as
+// cacheRoot so that cache files cannot leak between tests or from the
+// developer's real cache.
+func opts(cacheRoot, cmd string) Options {
 	return Options{
+		cacheRoot:      cacheRoot,
 		Command:        cmd,
 		ProviderName:   "test",
 		BaseURL:        "",
@@ -53,6 +46,7 @@ func opts(cmd string) Options {
 }
 
 func TestResolveCommand(t *testing.T) {
+	t.Parallel()
 
 	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 	past := time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
@@ -118,9 +112,9 @@ func TestResolveCommand(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			withCacheRoot(t)
+			t.Parallel()
 			path := helperScript(t, tc.body)
-			res, err := Resolve(context.Background(), opts(path))
+			res, err := Resolve(context.Background(), opts(t.TempDir(), path))
 			gotErr := err != nil
 			if gotErr != tc.wantErr {
 				t.Fatalf("err = %v, wantErr = %v (reason=%q)", err, tc.wantErr, res.Reason)
@@ -136,7 +130,8 @@ func TestResolveCommand(t *testing.T) {
 }
 
 func TestResolveCommandCachesAndReuses(t *testing.T) {
-	root := withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
 	// Helper writes one credential per invocation and appends to a
 	// counter file we can inspect to verify caching: the first
@@ -148,14 +143,14 @@ func TestResolveCommandCachesAndReuses(t *testing.T) {
 printf '{"key":"sk-cache","expires_at":"` + future + `"}'`
 	cmd := helperScript(t, body)
 
-	first, err := Resolve(context.Background(), opts(cmd))
+	first, err := Resolve(context.Background(), opts(root, cmd))
 	if err != nil {
 		t.Fatalf("first resolve: %v", err)
 	}
 	if first.Key != "sk-cache" || first.Source != SourceExec {
 		t.Fatalf("first: key=%q source=%q", first.Key, first.Source)
 	}
-	second, err := Resolve(context.Background(), opts(cmd))
+	second, err := Resolve(context.Background(), opts(root, cmd))
 	if err != nil {
 		t.Fatalf("second resolve: %v", err)
 	}
@@ -222,7 +217,7 @@ printf '{"key":"sk-cache","expires_at":"` + future + `"}'`
 }
 
 func TestResolveFile(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
 
 	future := time.Now().Add(1 * time.Hour).UTC().Format(time.RFC3339)
 	past := time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
@@ -244,6 +239,7 @@ func TestResolveFile(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "key")
 			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
 				t.Fatal(err)
@@ -270,7 +266,7 @@ func TestResolveFile(t *testing.T) {
 }
 
 func TestResolveFileMissing(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
 
 	res, err := Resolve(context.Background(), Options{
 		Path:           filepath.Join(t.TempDir(), "absent"),
@@ -291,10 +287,11 @@ func TestResolveFileMissing(t *testing.T) {
 }
 
 func TestResolveCommandTimeout(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
 	cmd := helperScript(t, `sleep 5; printf 'late'`)
-	o := opts(cmd)
+	o := opts(root, cmd)
 	o.CommandTimeout = 200 * time.Millisecond
 
 	start := time.Now()
@@ -315,13 +312,14 @@ func TestResolveCommandTimeout(t *testing.T) {
 }
 
 func TestResolveCommandStaleCacheRefreshes(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
 	// Pre-seed the cache with an already-expired payload so the
 	// fast-path check rejects it; the helper must run and replace
 	// the entry. We compute the path the same way Resolve does.
-	o := opts("printf '{\"key\":\"sk-fresh\",\"expires_at\":\"" +
-		time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339) + "\"}'")
+	o := opts(root, "printf '{\"key\":\"sk-fresh\",\"expires_at\":\""+
+		time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)+"\"}'")
 	o.Command = helperScript(t, `printf '{"key":"sk-fresh","expires_at":"`+
 		time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)+`"}'`)
 	path, err := cachePath(o)
@@ -353,9 +351,10 @@ func TestResolveCommandStaleCacheRefreshes(t *testing.T) {
 }
 
 func TestResolveCommandCorruptCacheRecovers(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
-	o := opts(helperScript(t, `printf '{"key":"sk-recover","expires_at":"`+
+	o := opts(root, helperScript(t, `printf '{"key":"sk-recover","expires_at":"`+
 		time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)+`"}'`))
 	path, err := cachePath(o)
 	if err != nil {
@@ -378,9 +377,10 @@ func TestResolveCommandCorruptCacheRecovers(t *testing.T) {
 }
 
 func TestInvalidateRemovesCache(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
-	o := opts(helperScript(t, `printf '{"key":"sk","expires_at":"`+
+	o := opts(root, helperScript(t, `printf '{"key":"sk","expires_at":"`+
 		time.Now().Add(1*time.Hour).UTC().Format(time.RFC3339)+`"}'`))
 	if _, err := Resolve(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -408,7 +408,7 @@ func TestInvalidateRemovesCache(t *testing.T) {
 // `auth.path` files (e.g. /dev/zero, runaway log file). Without the
 // bounded reader the hot path would either OOM or hang.
 func TestResolveFileTooLarge(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "huge")
 	body := bytesRepeat('x', stdoutLimit+10)
@@ -434,7 +434,7 @@ func TestResolveFileTooLarge(t *testing.T) {
 // pointed at a directory (or any non-regular file) does not block
 // the hot path with an unbounded read.
 func TestResolveFileNonRegularRejected(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
 
 	// A directory is a non-regular file; using one as the file path
 	// is the most portable misconfiguration we can simulate without
@@ -463,7 +463,7 @@ func TestResolveFileNonRegularRejected(t *testing.T) {
 // regression that re-introduces the block actually fails the test
 // suite instead of hanging it.
 func TestResolveFileFifoDoesNotBlock(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "fifo")
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
@@ -504,7 +504,8 @@ func TestResolveFileFifoDoesNotBlock(t *testing.T) {
 // release) is chmod'd back to 0700 before we drop a credential
 // file in there.
 func TestResolveCommandTightensExistingCacheDirPerm(t *testing.T) {
-	root := withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
 	// Pre-create the per-target cache dir at 0755 so we can verify
 	// Resolve tightens it. Using the runtime path layout here
@@ -516,7 +517,7 @@ func TestResolveCommandTightensExistingCacheDirPerm(t *testing.T) {
 	cmd := helperScript(t, `printf '{"key":"sk-tight","expires_at":"`+
 		time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)+`"}'`)
 
-	if _, err := Resolve(context.Background(), opts(cmd)); err != nil {
+	if _, err := Resolve(context.Background(), opts(root, cmd)); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	info, err := os.Stat(cacheDir)
@@ -611,12 +612,13 @@ func TestCacheFingerprintCacheKeySeparation(t *testing.T) {
 // (default 20s) race the expiry, producing confused 401s instead of
 // the actionable `expired` reason.
 func TestResolveCommandFreshKeyInsideRefreshMargin(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
 	// Helper outputs a credential that "expires" 100ms from now —
 	// well inside the test's 30s refresh margin.
 	soon := time.Now().Add(100 * time.Millisecond).UTC().Format(time.RFC3339Nano)
-	o := opts(helperScript(t, `printf '{"key":"sk-soon","expires_at":"`+soon+`"}'`))
+	o := opts(root, helperScript(t, `printf '{"key":"sk-soon","expires_at":"`+soon+`"}'`))
 
 	res, err := Resolve(context.Background(), o)
 	if err == nil {
@@ -635,7 +637,7 @@ func TestResolveCommandFreshKeyInsideRefreshMargin(t *testing.T) {
 // near-expiry credential into the file must surface as `expired`,
 // same as the exec path.
 func TestResolveFileFreshKeyInsideRefreshMargin(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "key.json")
@@ -695,6 +697,7 @@ func TestWarnLoosePermissions(t *testing.T) {
 	warnLoosePermissions(path, nil, SourceFile)
 }
 
+//nolint:paralleltest // sets HOME
 func TestExpandHomePath(t *testing.T) {
 
 	home := t.TempDir()
@@ -731,7 +734,8 @@ func TestExpandHomePath(t *testing.T) {
 // double-check is dropped would silently turn ccgate into a credential
 // thrasher under load.
 func TestResolveCommandConcurrentFireSerializes(t *testing.T) {
-	withCacheRoot(t)
+	t.Parallel()
+	root := t.TempDir()
 
 	dir := t.TempDir()
 	counter := filepath.Join(dir, "count")
@@ -753,7 +757,7 @@ printf '{"key":"sk-serial","expires_at":"` + future + `"}'`
 	for range concurrency {
 		wg.Go(func() {
 			<-start
-			res, err := Resolve(context.Background(), opts(cmd))
+			res, err := Resolve(context.Background(), opts(root, cmd))
 			results <- res
 			errs <- err
 		})
@@ -807,7 +811,7 @@ func TestResolveCommandCacheUnavailableFailsFast(t *testing.T) {
 	cmd := helperScript(t, `touch '`+helperRan+`'; printf '{"key":"sk-x","expires_at":"`+
 		time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)+`"}'`)
 
-	res, err := Resolve(context.Background(), opts(cmd))
+	res, err := Resolve(context.Background(), opts("", cmd))
 	if err == nil {
 		t.Fatalf("resolve: want error, got %+v", res)
 	}

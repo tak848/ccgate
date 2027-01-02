@@ -98,6 +98,10 @@ type Options struct {
 	RefreshMargin time.Duration
 	// CommandTimeout: hard cap on one Resolve call (lock + I/O + exec).
 	CommandTimeout time.Duration
+
+	// cacheRoot replaces the user's cache directory. Tests set it instead
+	// of $XDG_CACHE_HOME so that they can run in parallel.
+	cacheRoot string
 }
 
 // Result has one of (Key, Source=non-cache) on success or
