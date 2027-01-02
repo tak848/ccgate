@@ -11,47 +11,10 @@ ccgate calls a provider LLM (default: Claude Haiku) to classify each PermissionR
 | `anthropic`     | `anthropic-sdk-go` | `claude-haiku-5-5` |
 | `openai`        | `openai-go`        | (set explicitly via `provider.model`) |
 | `gemini`        | `openai-go` against Gemini's OpenAI-compat endpoint | (set explicitly) |
-| `bedrock`       | `anthropic-sdk-go` with AWS SigV4 | (set explicitly via `provider.model`) |
-
-## Amazon Bedrock
-
-Select `bedrock` to run the Claude classifier directly under an AWS identity.
-Set the entire provider block in the target's [configuration](configuration.md).
-
-```jsonnet
-{
-  provider: {
-    name: 'bedrock',
-    aws_region: 'us-east-1',
-    model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
-  },
-}
-```
-
-Choose a Claude model or inference profile with
-[structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)
-and grant `bedrock:InvokeModel` for the model and any required profile and destination models.
-This example uses a US cross-region profile. Each classification makes a billable
-Bedrock Runtime request. The Claude reasoning settings below apply here too.
-
-The [AWS SDK credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html)
-supplies credentials, including environment credentials, `AWS_PROFILE`, web
-identity and workload roles. For IAM Identity Center, run
-`aws sso login --profile my-profile` separately and export `AWS_PROFILE=my-profile`
-to the process running the hook. Set `aws_region` to override the SDK region,
-or omit it to use `AWS_REGION` or your shared AWS configuration.
-
-The SDK derives the endpoint and signs the request with SigV4. Omit `base_url`
-and `auth`. Unset `AWS_BEARER_TOKEN_BEDROCK` for this provider because the
-Anthropic SDK would use it instead of the role. If it is set, credentials are
-unavailable or Bedrock denies access, ccgate leaves the decision to the normal
-permission prompt, even with `fallthrough_strategy: 'allow'`.
-Only a complete assistant reply ending in `end_turn` is eligible for a
-Bedrock decision. Interrupted replies and tool turns are unusable.
 
 ## Switching providers
 
-For API-key providers, set `provider.name` (and `provider.model` when needed) in any layer, then export the matching API key (see [API keys](#api-keys) below). If the key is missing, ccgate falls through to the upstream tool's permission prompt, so a wrong provider name cannot break the hook.
+Set `provider.name` (and `provider.model` when needed) in any layer, then export the matching API key (see [API keys](#api-keys) below). If the key is missing, ccgate falls through to the upstream tool's permission prompt, so a wrong provider name cannot break the hook.
 
 OpenAI with `gpt-6-luna`:
 
@@ -80,7 +43,7 @@ This model takes ccgate's default `reasoning_effort`, so nothing else is needed;
 | `openai`        | `CCGATE_OPENAI_API_KEY`    | `OPENAI_API_KEY`     | <https://platform.openai.com/api-keys>      |
 | `gemini`        | `CCGATE_GEMINI_API_KEY`    | `GEMINI_API_KEY`     | <https://aistudio.google.com/app/api-keys>  |
 
-Resolution order overall: `provider.auth` (when set) → `CCGATE_*_API_KEY` → `*_API_KEY`. When `provider.auth` is set and fails, ccgate does **not** silently fall back to env vars — the hook falls through with `kind=credential_unavailable`. See [docs/api-key-helper.md](api-key-helper.md) for the helper contract and recovery.
+Resolution order overall: `provider.auth` (when set) → `CCGATE_*_API_KEY` → `*_API_KEY`. When `provider.auth` is set and fails, ccgate does **not** silently fall back to env vars — the hook falls through with `kind=credential_unavailable`. See [docs/api-key-helper.md](api-key-helper.md) for the helper contract and recovery. To use an AWS identity instead of an API key, see [Amazon Bedrock](api-key-helper.md#amazon-bedrock-anthropic-and-openai).
 
 ## Model selection
 
@@ -98,7 +61,7 @@ Classifying one tool call needs no reasoning, so ccgate asks for none by default
 
 `provider.reasoning_effort` is one setting across providers, and each one asks for as little reasoning as its API can express:
 
-| value | `openai` | `gemini` | `anthropic` / `bedrock` |
+| value | `openai` | `gemini` | `anthropic` |
 |---|---|---|---|
 | unset (= `none`) | `reasoning_effort: "none"` | `reasoning_effort: "minimal"` | `thinking: {type: "disabled"}` |
 | `""` | nothing sent | nothing sent | nothing sent |
@@ -141,7 +104,7 @@ Or opt out entirely for a model that takes no reasoning parameter:
 
 ccgate uses each provider SDK's standard chat / messages endpoint. That means any **OpenAI-compatible** or **Anthropic-compatible** endpoint — [LiteLLM proxy](https://docs.litellm.ai/docs/proxy/quick_start), Azure OpenAI, on-prem gateways, regional endpoints — works once you point `provider.base_url` at it.
 
-For `anthropic`, `openai` and `gemini`, `provider.base_url` is passed verbatim to the underlying SDK's `WithBaseURL`. The path follows each SDK's convention; ccgate does not normalise it:
+`provider.base_url` is passed verbatim to the underlying SDK's `WithBaseURL`. The path follows each SDK's convention; ccgate does not normalise it:
 
 | `provider.name` | SDK default base URL                                       | What to put in `base_url`                              |
 |-----------------|------------------------------------------------------------|--------------------------------------------------------|

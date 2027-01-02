@@ -4,11 +4,12 @@
 
 When the credential the provider needs rotates faster than a static env var can keep up — AWS STS sessions, Vertex ADC, OpenAI-compatible gateway virtual keys, internal key brokers — ccgate resolves it through `provider.auth` instead of `*_API_KEY`.
 
-`provider.auth` has three modes:
+`provider.auth` has four modes:
 
 - **`type: 'exec'`**: ccgate runs a shell command and uses its stdout as the credential.
 - **`type: 'file'`**: ccgate reads a file written by an external rotator.
 - **`type: 'profile'`**: Anthropic only. ccgate hands an `ant auth login` profile to anthropic-sdk-go and the SDK owns the refresh loop. See [Profile-based authentication](#profile-based-authentication-anthropic-only).
+- **`type: 'bedrock'`**: Anthropic and OpenAI. ccgate sends the request to Amazon Bedrock, signed with the credentials that the AWS SDK finds. See [Amazon Bedrock](#amazon-bedrock-anthropic-and-openai).
 
 (`*_API_KEY` env var is a separate path used when `provider.auth` is omitted — it's not one of the `auth` modes.)
 
@@ -48,12 +49,13 @@ The shell that runs an `exec` helper is selected per-config via `auth.shell` (de
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `auth.type` | `"exec"` / `"file"` / `"profile"` | (required when `auth` is set) | Resolution mode. `profile` is Anthropic-only; see [Profile-based authentication](#profile-based-authentication-anthropic-only). |
+| `auth.type` | `"exec"` / `"file"` / `"profile"` / `"bedrock"` | (required when `auth` is set) | Resolution mode. `profile` is Anthropic-only; see [Profile-based authentication](#profile-based-authentication-anthropic-only). `bedrock` takes Anthropic or OpenAI; see [Amazon Bedrock](#amazon-bedrock-anthropic-and-openai). |
 | `auth.command` | string | `""` | (`exec` only, required) Shell command; stdout is the credential. |
 | `auth.shell` | `"bash"` / `"powershell"` | `"bash"` | (`exec` only) Shell used to run `auth.command`. `powershell` tries `pwsh` first, falls back to `powershell`. |
 | `auth.path` | string | `$XDG_STATE_HOME/ccgate/<target>/auth_key.json` | (`file` only) Credential file path. Omit to use the default. |
-| `auth.profile` | string | `""` | (`profile` only) Anthropic profile name (the value `ant auth login --profile <name>` writes to `<config_dir>/credentials/<name>.json`). Empty/omitted lets the SDK resolve `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"`. |
-| `auth.refresh_margin_ms` | int (ms) | `60000` | Treat credentials as expired this many ms before `expires_at`. `0` disables. (`exec` / `file` only — `profile` delegates refresh to the SDK.) |
+| `auth.profile` | string | `""` | (`profile` / `bedrock` only) For `profile`, the Anthropic profile name (the value `ant auth login --profile <name>` writes to `<config_dir>/credentials/<name>.json`). Empty/omitted lets the SDK resolve `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"`. For `bedrock`, the AWS profile name; see [Amazon Bedrock](#amazon-bedrock-anthropic-and-openai). |
+| `auth.region` | string | `""` | (`bedrock` only) AWS region. Omit to use `AWS_REGION`, then the region of the AWS profile. |
+| `auth.refresh_margin_ms` | int (ms) | `60000` | Treat credentials as expired this many ms before `expires_at`. `0` disables. (`exec` / `file` only — `profile` and `bedrock` delegate refresh to the SDK.) |
 | `auth.timeout_ms` | int (ms) | `30000` | Hard cap on one Resolve call. `> 0`. (`exec` / `file` only.) |
 | `auth.cache_key` | string | `""` | (`exec` only) Salt added to the cache fingerprint. See [Account isolation](#account-isolation). |
 
@@ -114,6 +116,46 @@ ant auth login --profile ccgate         # opens a browser, writes ~/.config/anth
 >   - `rm <config_dir>/active_config` to clear the pointer entirely (the SDK then resolves to `default`).
 >   - `ant profile activate <previous-profile-name>` if you have a profile you actively use.
 > - To bind a profile to a different org / workspace, ant rejects re-login on a profile that already has one bound. Delete `<config_dir>/configs/<name>.json` and run `ant auth login --profile <name>` again.
+
+## Amazon Bedrock (Anthropic and OpenAI)
+
+`type: 'bedrock'` calls Amazon Bedrock Runtime under an AWS identity, such as an IAM role, without a provider API key. `provider.name` selects the API:
+
+| `provider.name` | Bedrock Runtime API | `provider.model` |
+|---|---|---|
+| `anthropic` | InvokeModel | Claude model ID, or an inference profile ID or ARN. An application inference profile must be backed by a Claude model. |
+| `openai` | Chat Completions | GPT or another model that Bedrock serves through Chat Completions. |
+
+```jsonnet
+// Claude
+{
+  provider: {
+    name: 'anthropic',
+    model: 'us.anthropic.claude-haiku-5-5',
+    auth: { type: 'bedrock', region: 'us-east-1' },  // optional: profile: 'my-profile'
+  },
+}
+
+// GPT
+{
+  provider: {
+    name: 'openai',
+    model: 'us.openai.gpt-6-luna',
+    auth: { type: 'bedrock', region: 'us-east-1' },  // optional: profile: 'my-profile'
+  },
+}
+```
+
+The model must support [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html), and the identity needs `bedrock:InvokeModel` on the model and on any inference profile and destination models. The model's card in the AWS documentation lists its IDs, regions and further requirements. On Bedrock, gpt-oss needs `reasoning_effort: 'low'` or higher. Each classification makes a billable request.
+
+**Credentials** come from the AWS profile in `auth.profile`. It takes precedence over `AWS_PROFILE` and over credentials in the environment, which the hook inherits from the tool that runs it. Without it, the [AWS SDK credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) applies: environment credentials, `AWS_PROFILE`, web identity, and container or instance roles. For a profile that uses IAM Identity Center, run `aws sso login --profile <name>` beforehand. Unset `AWS_BEARER_TOKEN_BEDROCK`, which would replace the AWS identity. `provider.timeout_ms` covers credential resolution as well as the request.
+
+**Endpoint**: ccgate derives it from the region. Set `provider.base_url` to use another one, such as a VPC endpoint, and include `/openai/v1` for `openai`. It must use `https`, except on localhost. Endpoint environment variables such as `ANTHROPIC_BEDROCK_BASE_URL` are ignored.
+
+> [!NOTE]
+> ccgate resolves AWS credentials on every hook invocation and does not cache them. A `credential_process` runs each time, so use one that caches its result and does not open a browser.
+>
+> The last source in the chain is the EC2 metadata service. On a machine where it does not exist, missing credentials take several seconds to surface unless `AWS_EC2_METADATA_DISABLED=true` is set.
 
 ## Examples
 
@@ -212,12 +254,12 @@ ccgate emits a `slog.Warn` when `auth.path` *or* the cache file is readable by a
 
 When the provider rejects the credential ccgate just used, the HTTP status alone determines the reaction.
 
-| HTTP status         | `auth.type=exec`                  | `auth.type=file`               | `auth.type=profile`            | env var |
-|---------------------|-----------------------------------|--------------------------------|--------------------------------|---------|
-| 401 / 403           | invalidate cache, fallthrough     | fallthrough (no cache)         | fallthrough                    | exit 1  |
-| 5xx / 429 / network | exit 1                            | exit 1                         | exit 1                         | exit 1  |
+| HTTP status         | `auth.type=exec`                  | `auth.type=file`               | `auth.type=profile` / `bedrock` | env var |
+|---------------------|-----------------------------------|--------------------------------|---------------------------------|---------|
+| 401 / 403           | invalidate cache, fallthrough     | fallthrough (no cache)         | fallthrough                     | exit 1  |
+| 5xx / 429 / network | exit 1                            | exit 1                         | exit 1                          | exit 1  |
 
-On `auth.type=profile`, the SDK refresh-token loop owns the credential, so ccgate has no cache to invalidate. The env-var path exits 1 on 401/403 because ccgate cannot rotate env vars; swallowing the rejection would hide a user-side configuration error.
+On `auth.type=profile` and `auth.type=bedrock`, an SDK owns the credential, so ccgate has no cache to invalidate. The env-var path exits 1 on 401/403 because ccgate cannot rotate env vars; swallowing the rejection would hide a user-side configuration error.
 
 To opt out of caching, return JSON without `expires_at` (or plain string) and the helper re-runs every fire.
 
@@ -234,6 +276,17 @@ To opt out of caching, return JSON without `expires_at` (or plain string) and th
    - `profile_config_parse` / `profile_config_invalid`: restore `<config_dir>/configs/<name>.json` to mode `0644`, or delete it and re-run `ant auth login --profile <name>`.
    - `credentials_missing`: run `ant auth login --profile <name>` to publish credentials.
    - `credentials_stat_failed`: the credentials file or its parent dir failed `os.Stat` for a reason other than "missing" (typically permissions). Restore mode 0700 on `<config_dir>/credentials/`.
-8. After any `ant auth login`, confirm `<config_dir>/active_config` with `ant auth status`. If Claude Code starts using an unexpected profile, either `rm <config_dir>/active_config` (clears the pointer) or `ant profile activate <previous-profile>`.
+8. For `auth.type=bedrock`, `aws_credentials` means that ccgate sent no request. The slog `error_class` field narrows the cause:
+   - `credentials_missing`: no source in the AWS credential chain has credentials. Check `auth.profile`, `AWS_PROFILE` and the environment of the process that runs the hook.
+   - `profile_missing`: `auth.profile` or `AWS_PROFILE` names a profile that the AWS configuration does not have.
+   - `sso_login_required`: run `aws sso login --profile <name>`.
+   - `credential_process_failed`: run the profile's `credential_process` command by hand.
+   - `aws_denied`: AWS refused to issue credentials, for example for an assumed role.
+   - `region_missing`: set `auth.region` or `AWS_REGION` to an AWS region.
+   - `bearer_token_set`: unset `AWS_BEARER_TOKEN_BEDROCK`.
+   - `timeout`: resolution took longer than `provider.timeout_ms`.
+
+   `provider_auth` means that Bedrock refused the request. For `AccessDeniedException` and `permission_denied_error`, the `error` field carries the reason, such as a missing IAM permission or a model that the account cannot use. Other errors log only `error_type` and `request_id`.
+9. After any `ant auth login`, confirm `<config_dir>/active_config` with `ant auth status`. If Claude Code starts using an unexpected profile, either `rm <config_dir>/active_config` (clears the pointer) or `ant profile activate <previous-profile>`.
 
 The full reason list is in [docs/configuration.md](configuration.md#reason-values-for-credential_unavailable).

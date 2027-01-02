@@ -242,8 +242,6 @@ provider と hook の登録が済んでから、自分の `allow` / `deny` / `ap
 
 ## Provider と credential
 
-AWS プロファイルや IAM ロールで Claude を使う場合は、[Amazon Bedrock の設定](providers.md#amazon-bedrock)を参照してください。プロキシや API キーは不要です。
-
 `provider.name` (+ 必要なら `model`) を任意の layer で書き換えると provider を切り替えられます:
 
 ```jsonnet
@@ -259,11 +257,12 @@ AWS プロファイルや IAM ロールで Claude を使う場合は、[Amazon B
 
 provider の切替手順、 モデル選定時の確認事項、 API キーの解決順、 互換 proxy 経由での利用は [docs/ja/providers.md](providers.md) にまとめてあります。
 
-**Refresh される credential** (AWS STS / Vertex ADC / OpenAI 互換 gateway の virtual key / 社内 key broker など、 静的 env では追従できないケース) を扱いたいときは `provider.auth` を設定します。 3 形式から選びます:
+**Refresh される credential** (AWS STS / Vertex ADC / OpenAI 互換 gateway の virtual key / 社内 key broker など、 静的 env では追従できないケース) を扱いたいときは `provider.auth` を設定します。 4 形式から選びます:
 
 - `type=exec` — ccgate が **credential helper** コマンドを実行し、 stdout を credential として使う (`expires_at` を keyed cache)。
 - `type=file` — 外部 rotator が書いた credential file を ccgate が読む。
 - `type=profile` — Anthropic 専用。 `ant auth login` の profile を SDK に渡し、 SDK の refresh-token loop が credential を保有する。
+- `type=bedrock` — Anthropic と OpenAI で使える。 IAM role など、 AWS SDK が見つけた credential で Amazon Bedrock を呼び出す。
 
 helper 契約・キャッシュ・401/403 挙動・復旧手順を含む完全な仕様は [docs/ja/api-key-helper.md](api-key-helper.md) を参照。
 

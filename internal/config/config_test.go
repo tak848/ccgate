@@ -84,33 +84,6 @@ func TestValidateErrors(t *testing.T) {
 	}
 }
 
-func TestValidateBedrock(t *testing.T) {
-	t.Parallel()
-	const model = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
-	for name, tc := range map[string]struct {
-		provider ProviderConfig
-		ok       bool
-	}{
-		"profile":       {ProviderConfig{Name: "Bedrock", Model: model}, true},
-		"profile ARN":   {ProviderConfig{Name: "bedrock", Model: "arn:aws:bedrock:us-east-1:123456789012:inference-profile/" + model}, true},
-		"wrong model":   {ProviderConfig{Name: "bedrock", Model: "us.amazon.nova-lite-v1:0"}, false},
-		"bad region":    {ProviderConfig{Name: "bedrock", Model: model, AWSRegion: "us-east-1.example.com/path"}, false},
-		"other service": {ProviderConfig{Name: "anthropic", Model: model, AWSRegion: "us-east-1"}, false},
-		"custom URL":    {ProviderConfig{Name: "bedrock", Model: model, BaseURL: "https://proxy.invalid"}, false},
-		"helper":        {ProviderConfig{Name: "bedrock", Model: model, Auth: &AuthConfig{Type: AuthTypeExec, Command: "echo key"}}, false},
-		"file":          {ProviderConfig{Name: "bedrock", Model: model, Auth: &AuthConfig{Type: AuthTypeFile}}, false},
-		"ant profile":   {ProviderConfig{Name: "bedrock", Model: model, Auth: &AuthConfig{Type: AuthTypeProfile}}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{Provider: tc.provider}
-			if err := cfg.Validate(); (err == nil) != tc.ok {
-				t.Fatalf("Validate() error = %v, want valid = %v", err, tc.ok)
-			}
-		})
-	}
-}
-
 func TestValidateAuthFields(t *testing.T) {
 	t.Parallel()
 
@@ -199,9 +172,26 @@ func TestValidateAuthFields(t *testing.T) {
 		"profile with timeout_ms":         {auth: &AuthConfig{Type: "profile", Profile: "ccgate", TimeoutMS: new(60000)}, wantErr: true},
 		"profile with cache_key":          {auth: &AuthConfig{Type: "profile", CacheKey: "prod"}, wantErr: true},
 
-		// Cross-type guards: profile field is profile-only.
+		// Cross-type guards: exec and file have no profile.
 		"exec with profile": {auth: &AuthConfig{Type: "exec", Command: "x", Profile: "ccgate"}, wantErr: true},
 		"file with profile": {auth: &AuthConfig{Type: "file", Path: new(absKey), Profile: "ccgate"}, wantErr: true},
+
+		// type=bedrock: profile and region optional, and nothing else.
+		// region is bedrock-only.
+		"bedrock ok":                  {auth: &AuthConfig{Type: "bedrock"}, wantErr: false},
+		"bedrock with region":         {auth: &AuthConfig{Type: "bedrock", Region: "us-gov-west-1"}, wantErr: false},
+		"bedrock with profile":        {auth: &AuthConfig{Type: "bedrock", Profile: "ccgate"}, wantErr: false},
+		"bedrock with blank profile":  {auth: &AuthConfig{Type: "bedrock", Profile: "  "}, wantErr: true},
+		"bedrock with a host":         {auth: &AuthConfig{Type: "bedrock", Region: "us-east-1.example.com/path"}, wantErr: true},
+		"bedrock with command":        {auth: &AuthConfig{Type: "bedrock", Command: "x"}, wantErr: true},
+		"bedrock with shell":          {auth: &AuthConfig{Type: "bedrock", Shell: AuthShellBash}, wantErr: true},
+		"bedrock with path":           {auth: &AuthConfig{Type: "bedrock", Path: new(absKey)}, wantErr: true},
+		"bedrock with refresh_margin": {auth: &AuthConfig{Type: "bedrock", RefreshMarginMS: new(1)}, wantErr: true},
+		"bedrock with timeout_ms":     {auth: &AuthConfig{Type: "bedrock", TimeoutMS: new(1)}, wantErr: true},
+		"bedrock with cache_key":      {auth: &AuthConfig{Type: "bedrock", CacheKey: "x"}, wantErr: true},
+		"exec with region":            {auth: &AuthConfig{Type: "exec", Command: "x", Region: "us-east-1"}, wantErr: true},
+		"file with region":            {auth: &AuthConfig{Type: "file", Region: "us-east-1"}, wantErr: true},
+		"profile with region":         {auth: &AuthConfig{Type: "profile", Region: "us-east-1"}, wantErr: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -217,21 +207,25 @@ func TestValidateAuthFields(t *testing.T) {
 	}
 }
 
-// TestProfileAuthCrossFieldProvider pins that auth.type=profile is
-// rejected on non-anthropic providers. The check lives at the
-// Config.Validate level (not in validateAuthProfile) because the
-// rejection criterion combines two separate fields.
-func TestProfileAuthCrossFieldProvider(t *testing.T) {
+// TestAuthCrossFieldProvider pins which providers accept the auth types
+// that depend on one. The check lives at the Config.Validate level (not
+// in validateAuth*) because the rejection criterion combines two
+// separate fields.
+func TestAuthCrossFieldProvider(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
 		providerName string
+		authType     string
 		wantErr      bool
 	}{
-		"anthropic ok":        {providerName: "anthropic", wantErr: false},
-		"anthropic case-fold": {providerName: "Anthropic", wantErr: false},
-		"openai rejected":     {providerName: "openai", wantErr: true},
-		"gemini rejected":     {providerName: "gemini", wantErr: true},
+		"profile: anthropic ok":        {providerName: "anthropic", authType: "profile", wantErr: false},
+		"profile: anthropic case-fold": {providerName: "Anthropic", authType: "profile", wantErr: false},
+		"profile: openai rejected":     {providerName: "openai", authType: "profile", wantErr: true},
+		"profile: gemini rejected":     {providerName: "gemini", authType: "profile", wantErr: true},
+		"bedrock: anthropic ok":        {providerName: "anthropic", authType: "bedrock", wantErr: false},
+		"bedrock: openai ok":           {providerName: "openai", authType: "bedrock", wantErr: false},
+		"bedrock: gemini rejected":     {providerName: "Gemini", authType: "bedrock", wantErr: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -240,7 +234,7 @@ func TestProfileAuthCrossFieldProvider(t *testing.T) {
 				Name:      tc.providerName,
 				Model:     "m",
 				TimeoutMS: new(1000),
-				Auth:      &AuthConfig{Type: "profile", Profile: "ccgate"},
+				Auth:      &AuthConfig{Type: tc.authType},
 			}}
 			err := cfg.Validate()
 			if tc.wantErr && err == nil {
@@ -248,6 +242,35 @@ func TestProfileAuthCrossFieldProvider(t *testing.T) {
 			}
 			if !tc.wantErr && err != nil {
 				t.Fatalf("unexpected validation error: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateBedrockBaseURL(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		baseURL string
+		wantErr bool
+	}{
+		"omitted":                {baseURL: ""},
+		"https":                  {baseURL: "https://vpce-123.bedrock-runtime.us-east-1.vpce.amazonaws.com"},
+		"http on localhost":      {baseURL: "http://localhost:4000"},
+		"http on IPv4 loopback":  {baseURL: "http://127.0.0.1:4000/openai/v1"},
+		"http on IPv6 loopback":  {baseURL: "http://[::1]:4000"},
+		"http elsewhere":         {baseURL: "http://gateway.example", wantErr: true},
+		"http on a lookalike":    {baseURL: "http://localhost.example", wantErr: true},
+		"no scheme":              {baseURL: "gateway.example", wantErr: true},
+		"unparseable":            {baseURL: "https://%zz.example", wantErr: true},
+		"https without the host": {baseURL: "https://", wantErr: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{Provider: ProviderConfig{Name: "anthropic", Model: "m", BaseURL: tc.baseURL, Auth: &AuthConfig{Type: AuthTypeBedrock}}}
+			if err := cfg.Validate(); (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() = %v, want error = %v", err, tc.wantErr)
 			}
 		})
 	}

@@ -4,11 +4,12 @@
 
 provider に渡す credential が静的な環境変数では追いつかない頻度で入れ替わる場合 (AWS STS セッション、Vertex ADC、OpenAI 互換 gateway の virtual key、社内 key broker など) は、`*_API_KEY` の代わりに `provider.auth` で取得します。
 
-`provider.auth` には 3 つのモードがあります。
+`provider.auth` には 4 つのモードがあります。
 
 - **`type: 'exec'`**: ccgate がシェルコマンドを実行し、その stdout を credential として使う。
 - **`type: 'file'`**: 外部のローテーターが書いたファイルを ccgate が読む。
 - **`type: 'profile'`**: Anthropic 専用。`ant auth login` の profile を anthropic-sdk-go に渡し、refresh は SDK 自身が担当する。[Profile ベース認証](#profile-ベース認証-anthropic-のみ) を参照。
+- **`type: 'bedrock'`**: Anthropic と OpenAI で使える。AWS SDK が見つけた credential で署名し、Amazon Bedrock に送る。[Amazon Bedrock](#amazon-bedrock-anthropic-と-openai) を参照。
 
 (`*_API_KEY` env var は `provider.auth` が省略されている場合の別経路。`auth` のモードではありません。)
 
@@ -48,12 +49,13 @@ provider に渡す credential が静的な環境変数では追いつかない�
 
 | 項目 | 型 | 既定値 | 説明 |
 |---|---|---|---|
-| `auth.type` | `"exec"` / `"file"` / `"profile"` | (`auth` を書くなら必須) | 取得モード。`profile` は Anthropic 専用、[Profile ベース認証](#profile-ベース認証-anthropic-のみ) を参照 |
+| `auth.type` | `"exec"` / `"file"` / `"profile"` / `"bedrock"` | (`auth` を書くなら必須) | 取得モード。`profile` は Anthropic 専用、[Profile ベース認証](#profile-ベース認証-anthropic-のみ) を参照。`bedrock` は Anthropic と OpenAI で使える、[Amazon Bedrock](#amazon-bedrock-anthropic-と-openai) を参照 |
 | `auth.command` | string | `""` | (`exec` 専用、必須) シェルコマンド。stdout が認証情報 |
 | `auth.shell` | `"bash"` / `"powershell"` | `"bash"` | (`exec` 専用) `auth.command` を実行するシェル。`powershell` は `pwsh` を優先解決、無ければ `powershell` に fallback |
 | `auth.path` | string | `$XDG_STATE_HOME/ccgate/<target>/auth_key.json` | (`file` 専用) 認証情報ファイルのパス。省略でデフォルトを使用 |
-| `auth.profile` | string | `""` | (`profile` 専用) Anthropic profile 名 (`ant auth login --profile <name>` が `<config_dir>/credentials/<name>.json` に書く値)。空 / 省略時は SDK が `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"` を解決 |
-| `auth.refresh_margin_ms` | int (ms) | `60000` | `expires_at` の何 ms 前で期限切れ扱いにするか。`0` で無効。(`exec` / `file` 専用 — `profile` は SDK が refresh を担当するので無視) |
+| `auth.profile` | string | `""` | (`profile` / `bedrock` 専用) `profile` では Anthropic profile 名 (`ant auth login --profile <name>` が `<config_dir>/credentials/<name>.json` に書く値)。空 / 省略時は SDK が `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"` を解決。`bedrock` では AWS の profile 名、[Amazon Bedrock](#amazon-bedrock-anthropic-と-openai) を参照 |
+| `auth.region` | string | `""` | (`bedrock` 専用) AWS の region。省略時は `AWS_REGION`、次に AWS の profile の region を使用 |
+| `auth.refresh_margin_ms` | int (ms) | `60000` | `expires_at` の何 ms 前で期限切れ扱いにするか。`0` で無効。(`exec` / `file` 専用 — `profile` と `bedrock` は SDK が refresh を担当するので指定不可) |
 | `auth.timeout_ms` | int (ms) | `30000` | Resolve 1 回の上限。`> 0`。(`exec` / `file` 専用) |
 | `auth.cache_key` | string | `""` | (`exec` 専用) cache fingerprint に加える salt。[アカウント分離](#アカウント分離) 参照 |
 
@@ -114,6 +116,46 @@ ant auth login --profile ccgate         # ブラウザが開き ~/.config/anthro
 >   - `rm <config_dir>/active_config` で参照先を完全に消す (SDK は `default` 解決に戻る)
 >   - 普段使う profile があれば `ant profile activate <previous-profile-name>`
 > - 同じ profile を別 org / workspace に関連付け直す場合: ant は既に関連付け済みの profile への再 login を拒否するので、 `<config_dir>/configs/<name>.json` を削除して `ant auth login --profile <name>` を再実行する。
+
+## Amazon Bedrock (Anthropic と OpenAI)
+
+`type: 'bedrock'` は、IAM role などの AWS の identity で Amazon Bedrock Runtime を呼び出します。provider の API キーは使いません。どの API を使うかは `provider.name` で決まります。
+
+| `provider.name` | Bedrock Runtime の API | `provider.model` |
+|---|---|---|
+| `anthropic` | InvokeModel | Claude の model ID、または inference profile の ID か ARN。application inference profile は Claude のモデルを指すものに限る |
+| `openai` | Chat Completions | GPT など、Bedrock が Chat Completions で提供しているモデル |
+
+```jsonnet
+// Claude
+{
+  provider: {
+    name: 'anthropic',
+    model: 'us.anthropic.claude-haiku-5-5',
+    auth: { type: 'bedrock', region: 'us-east-1' },  // 任意: profile: 'my-profile'
+  },
+}
+
+// GPT
+{
+  provider: {
+    name: 'openai',
+    model: 'us.openai.gpt-6-luna',
+    auth: { type: 'bedrock', region: 'us-east-1' },  // 任意: profile: 'my-profile'
+  },
+}
+```
+
+モデルは [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html) に対応している必要があります。identity には、モデルと、使う場合は inference profile と推論先のモデルに対する `bedrock:InvokeModel` を許可してください。使える ID や region、ほかに必要な条件は、AWS のドキュメントにある各モデルの model card に書かれています。Bedrock の gpt-oss では `reasoning_effort` を `'low'` 以上にしてください。判定ごとに利用料金がかかります。
+
+**credential** は `auth.profile` に書いた AWS の profile から取得します。`AWS_PROFILE` や、環境変数にある credential より優先されます (hook は、自分を起動したツールの環境変数を引き継ぎます)。省略すると [AWS SDK の credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) に従い、環境変数、`AWS_PROFILE`、web identity、コンテナやインスタンスの role を使います。IAM Identity Center を使う profile の場合は、事前に `aws sso login --profile <name>` を実行してください。`AWS_BEARER_TOKEN_BEDROCK` は AWS の identity の代わりに使われてしまうため、解除してください。`provider.timeout_ms` は、リクエストに加えて credential の取得にも適用されます。
+
+**接続先** は region から決まります。VPC endpoint など別の接続先を使う場合は `provider.base_url` を設定し、`openai` では `/openai/v1` まで含めてください。localhost 以外では `https` が必須です。`ANTHROPIC_BEDROCK_BASE_URL` のような接続先の環境変数は無視します。
+
+> [!NOTE]
+> ccgate は hook 起動のたびに AWS の credential を取得し、キャッシュしません。`credential_process` も毎回実行されるので、結果を自分でキャッシュし、ブラウザを開かないものを使ってください。
+>
+> credential chain は最後に EC2 の metadata service を確認します。それが無いマシンで credential が見つからない場合、`AWS_EC2_METADATA_DISABLED=true` を設定していないと、失敗と分かるまで数秒かかります。
 
 ## 例
 
@@ -212,12 +254,12 @@ cache fingerprint には **カレントディレクトリもホスト名も含�
 
 provider が認証情報を拒否した場合、HTTP status のみで挙動が決まります。
 
-| HTTP status         | `auth.type=exec`              | `auth.type=file`               | `auth.type=profile`            | env var |
-|---------------------|-------------------------------|--------------------------------|--------------------------------|---------|
-| 401 / 403           | cache を invalidate、 fallthrough | fallthrough (cache なし)        | fallthrough                    | exit 1  |
-| 5xx / 429 / network | exit 1                        | exit 1                         | exit 1                         | exit 1  |
+| HTTP status         | `auth.type=exec`              | `auth.type=file`               | `auth.type=profile` / `bedrock` | env var |
+|---------------------|-------------------------------|--------------------------------|---------------------------------|---------|
+| 401 / 403           | cache を invalidate、 fallthrough | fallthrough (cache なし)        | fallthrough                     | exit 1  |
+| 5xx / 429 / network | exit 1                        | exit 1                         | exit 1                          | exit 1  |
 
-`auth.type=profile` では SDK の refresh-token loop が credential を保有しているため、 ccgate に invalidate する cache はありません。 env 経路は 401 / 403 で exit 1 になります — ccgate 側で env を rotate する手段がなく、 黙って飲み込むとユーザー側の設定ミスを隠してしまうため。
+`auth.type=profile` と `auth.type=bedrock` では SDK が credential を保有しているため、 ccgate に invalidate する cache はありません。 env 経路は 401 / 403 で exit 1 になります — ccgate 側で env を rotate する手段がなく、 黙って飲み込むとユーザー側の設定ミスを隠してしまうため。
 
 キャッシュさせたくない場合は `expires_at` を含めない JSON (または plain string) を返せば、helper は毎 fire 再実行されます。
 
@@ -234,6 +276,17 @@ provider が認証情報を拒否した場合、HTTP status のみで挙動が�
    - `profile_config_parse` / `profile_config_invalid`: `<config_dir>/configs/<name>.json` を mode `0644` に戻すか、削除して `ant auth login --profile <name>` で作り直す。
    - `credentials_missing`: `ant auth login --profile <name>` で credentials を発行。
    - `credentials_stat_failed`: credentials file または親 dir の `os.Stat` が "missing" 以外で失敗 (権限が典型)。`<config_dir>/credentials/` を mode 0700 に戻す。
-8. `ant auth login` の後は `ant auth status` で `<config_dir>/active_config` を確認してください。Claude Code が想定外の profile を使い始めたら `rm <config_dir>/active_config` で参照先を消すか、`ant profile activate <previous-profile>` で戻します。
+8. `auth.type=bedrock` の `aws_credentials` は、リクエストを送る前に失敗したことを示します。slog の `error_class` で原因を絞れます:
+   - `credentials_missing`: AWS の credential chain のどこにも credential がない。`auth.profile`、`AWS_PROFILE` と、hook を動かすプロセスの環境変数を確認。
+   - `profile_missing`: `auth.profile` または `AWS_PROFILE` の profile が AWS の設定にない。
+   - `sso_login_required`: `aws sso login --profile <name>` を実行。
+   - `credential_process_failed`: profile の `credential_process` のコマンドを手動で実行して確認。
+   - `aws_denied`: AWS が credential の発行を拒否した (role の引き受けなど)。
+   - `region_missing`: `auth.region` または `AWS_REGION` に AWS の region を設定。
+   - `bearer_token_set`: `AWS_BEARER_TOKEN_BEDROCK` を解除。
+   - `timeout`: 取得に `provider.timeout_ms` より長くかかった。
+
+   `provider_auth` は、Bedrock がリクエストを拒否したことを示します。`AccessDeniedException` と `permission_denied_error` では、IAM の権限不足やアカウントで使えないモデルといった理由が `error` に入ります。それ以外では `error_type` と `request_id` だけを記録します。
+9. `ant auth login` の後は `ant auth status` で `<config_dir>/active_config` を確認してください。Claude Code が想定外の profile を使い始めたら `rm <config_dir>/active_config` で参照先を消すか、`ant profile activate <previous-profile>` で戻します。
 
 reason の網羅は [configuration.md](configuration.md#credential_unavailable-の-reason-値) にあります。
