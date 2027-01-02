@@ -5,8 +5,8 @@
 // (allow|deny). The other kinds indicate runtime-mode or configuration
 // conditions and must always defer to the upstream tool's prompt.
 //
-// FallthroughKindAPIUnusable means the API truncated/refused the response
-// or returned no parseable text. It is intentionally NOT subject to
+// FallthroughKindAPIUnusable means the API truncated/refused the response,
+// or returned no parseable text or a behavior that is not a verdict. It is intentionally NOT subject to
 // fallthrough_strategy because the LLM never actually expressed an
 // uncertain decision — auto-allowing on a refused/truncated response
 // would silently weaken security.
@@ -38,10 +38,9 @@ const (
 )
 
 // FallthroughStrategy values control what ccgate does when the LLM
-// returns "fallthrough" (or an empty/unexpected behavior). Only the
-// LLM kind is affected — runtime-mode fallthroughs (bypass, dontAsk,
-// no_apikey, etc.) always defer to the upstream tool's prompt
-// regardless of this setting.
+// returns "fallthrough". Only the LLM kind is affected — runtime-mode
+// fallthroughs (bypass, dontAsk, no_apikey, etc.) always defer to the
+// upstream tool's prompt regardless of this setting.
 const (
 	FallthroughStrategyAsk   = "ask"
 	FallthroughStrategyAllow = "allow"

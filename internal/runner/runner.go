@@ -566,17 +566,15 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 			msg = llm.DefaultDenyMessage
 		}
 		return llm.Decision{Behavior: llm.BehaviorDeny, Message: msg}, true, "", res.Output.Reason, "", res.Usage, nil
-	case llm.BehaviorFallthrough, "":
+	case llm.BehaviorFallthrough:
 		if d, ok := llm.ApplyStrategy(cfg.GetFallthroughStrategy(), res.Output.Reason); ok {
 			return d, true, llm.FallthroughKindLLM, res.Output.Reason, "", res.Usage, nil
 		}
 		return llm.Decision{}, false, llm.FallthroughKindLLM, res.Output.Reason, "", res.Usage, nil
 	default:
-		slog.Warn("unexpected LLM behavior", "behavior", res.Output.Behavior)
-		if d, ok := llm.ApplyStrategy(cfg.GetFallthroughStrategy(), res.Output.Reason); ok {
-			return d, true, llm.FallthroughKindLLM, res.Output.Reason, "", res.Usage, nil
-		}
-		return llm.Decision{}, false, llm.FallthroughKindLLM, res.Output.Reason, "", res.Usage, nil
+		// Not a verdict, so fallthrough_strategy must not turn it into one.
+		slog.Warn("unexpected LLM behavior, falling through", "behavior", res.Output.Behavior)
+		return llm.Decision{}, false, llm.FallthroughKindAPIUnusable, res.Output.Reason, "", res.Usage, nil
 	}
 }
 

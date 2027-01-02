@@ -95,7 +95,7 @@ LLM は `allow` / `deny` / `fallthrough` のいずれかを返します。`fallt
 
 対象になるのは、LLM が返した `fallthrough` だけです。実行時条件による fallthrough は、`fallthrough_strategy` の値に関係なく上流ツールへ委ねられます:
 
-- API 応答が truncate / refused された (`api_unusable`)
+- API レスポンスが途中で切れた・拒否された・`allow` / `deny` / `fallthrough` のどれでもない (`api_unusable`)
 - API キー未設定 (`no_apikey`)
 - `provider.name` が `anthropic` / `openai` / `gemini` のいずれでもない (`unknown_provider`)
 - Claude `permission_mode == "bypassPermissions"` または `"dontAsk"`

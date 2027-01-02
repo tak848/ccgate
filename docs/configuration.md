@@ -95,7 +95,7 @@ The LLM returns one of: `allow`, `deny`, `fallthrough`. `fallthrough` is the LLM
 
 Only LLM-driven uncertainty is affected. The runtime-mode fallthroughs continue to defer to the upstream tool regardless of strategy:
 
-- API call truncated or refused (`api_unusable`)
+- API response truncated, refused, or not one of `allow` / `deny` / `fallthrough` (`api_unusable`)
 - No API key set (`no_apikey`)
 - `provider.name` is not one of `anthropic` / `openai` / `gemini` (`unknown_provider`)
 - Claude `permission_mode == "bypassPermissions"` or `"dontAsk"`
