@@ -516,6 +516,7 @@ func newCapturingServer(t *testing.T, captured *map[string]any) *httptest.Server
 // particular must NOT carry an effort — models older than the
 // parameter answer "This model does not support the effort parameter."
 func TestDecideRequestShape(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		effort       string
 		wantThinking string // "" = the key must be absent
@@ -551,6 +552,7 @@ func TestDecideRequestShape(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var body map[string]any
 			srv := newCapturingServer(t, &body)
 

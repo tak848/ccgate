@@ -545,10 +545,11 @@ func expandHomePath(p string) (string, error) {
 // cachePath honours $XDG_CACHE_HOME if set, else os.UserCacheDir
 // (Linux ~/.cache, macOS ~/Library/Caches, Windows %LocalAppData%).
 func cachePath(opts Options) (string, error) {
-	var root string
-	if env := os.Getenv("XDG_CACHE_HOME"); env != "" && filepath.IsAbs(env) {
+	root := opts.cacheRoot
+	if env := os.Getenv("XDG_CACHE_HOME"); root == "" && filepath.IsAbs(env) {
 		root = env
-	} else {
+	}
+	if root == "" {
 		var err error
 		root, err = os.UserCacheDir()
 		if err != nil {

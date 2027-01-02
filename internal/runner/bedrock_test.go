@@ -182,6 +182,8 @@ func TestBedrockDecision(t *testing.T) {
 
 // provider.name selects the API and provider.base_url the endpoint. Nothing
 // is guessed from the model, and no environment variable changes either.
+//
+//nolint:paralleltest // sets the variables that the AWS SDK reads
 func TestBedrockRoute(t *testing.T) {
 	const (
 		host        = "https://bedrock-runtime.us-east-1.amazonaws.com"
@@ -250,6 +252,7 @@ func TestBedrockIgnoresMalformedEndpointVariables(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // sets the variables that the AWS SDK reads
 func TestBedrockErrorReason(t *testing.T) {
 	const (
 		message = "The provided model identifier is invalid."

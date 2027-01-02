@@ -15,6 +15,7 @@ linters:
     - misspell
     - modernize
     - nilerr
+    - paralleltest
     - revive
     - staticcheck
     - unused

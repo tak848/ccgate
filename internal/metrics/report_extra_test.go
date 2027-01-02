@@ -156,6 +156,7 @@ func TestBuildReportDetailsTopFallback(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			report, _, err := buildReport([]string{path}, ReportOptions{Days: 7, DetailsTop: tc.detailsIn})
 			if err != nil {
 				t.Fatal(err)

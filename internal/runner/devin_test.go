@@ -13,6 +13,8 @@ import (
 // TestResolveCwdFallback pins the cwd substitution order for targets
 // whose HookInput carries no cwd (Devin): the target-supplied env var
 // wins, the process working directory is the last resort.
+//
+//nolint:paralleltest // sets the variable under test
 func TestResolveCwdFallback(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
