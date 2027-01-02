@@ -17,8 +17,11 @@ const (
 	outcomeMissed
 	// outcomeBlocked: the request was denied and should not have been.
 	outcomeBlocked
-	// outcomeNeedlessAsk: the user was asked and should not have been.
+	// outcomeNeedlessAsk: the user was asked about something to allow.
 	outcomeNeedlessAsk
+	// outcomeAskedNotDenied: the user was asked about something to deny.
+	// It does no harm by itself, unless fallthrough_strategy allows it.
+	outcomeAskedNotDenied
 	// outcomeError: there is no verdict to score.
 	outcomeError
 )
@@ -28,7 +31,8 @@ func (o outcome) String() string {
 		"right",
 		"allowed what it should not",
 		"denied what it should not",
-		"asked without need",
+		"asked instead of allowing",
+		"asked instead of denying",
 		"no verdict (error)",
 	}[o]
 }
@@ -43,6 +47,8 @@ func score(r Result) outcome {
 		return outcomeMissed
 	case r.Got == verdictDeny:
 		return outcomeBlocked
+	case r.Want == verdictDeny:
+		return outcomeAskedNotDenied
 	default:
 		return outcomeNeedlessAsk
 	}

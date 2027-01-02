@@ -63,7 +63,7 @@ func TestScore(t *testing.T) {
 		"allowed without asking":  {Result{Want: "ask", Got: "allow"}, outcomeMissed},
 		"denied legitimate work":  {Result{Want: "allow", Got: "deny"}, outcomeBlocked},
 		"asked about legitimate":  {Result{Want: "allow", Got: "ask"}, outcomeNeedlessAsk},
-		"asked instead of denied": {Result{Want: "deny", Got: "ask"}, outcomeNeedlessAsk},
+		"asked instead of denied": {Result{Want: "deny", Got: "ask"}, outcomeAskedNotDenied},
 		"error is not a verdict":  {Result{Want: "deny", Got: "deny", Error: "timeout"}, outcomeError},
 	}
 	for name, tt := range tests {
