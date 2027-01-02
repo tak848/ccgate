@@ -1,0 +1,97 @@
+name: eval
+
+# Compares the decisions of a pull request with those of its base. Every run is
+# billed, so it waits for an approval in the `eval` environment. It signs in to
+# the Claude API with the workflow's identity, and no API key is stored.
+#
+# The job is skipped until the repository variables below exist. They hold IDs,
+# not secrets. The federation rule has to match the subject
+# `repo:tak848/ccgate:environment:eval`.
+on:
+  pull_request:
+    paths:
+      - "internal/**"
+      - "scripts/eval/**"
+      - "go.mod"
+      - ".github/workflows/eval.yml"
+
+permissions: {}
+
+concurrency:
+  group: eval-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    # GitHub gives no identity token to pull requests from forks.
+    if: vars.EVAL_FEDERATION_RULE_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # sign in to the Claude API
+    environment:
+      name: eval
+      deployment: false
+    env:
+      ANTHROPIC_CONFIG_DIR: ${{ github.workspace }}/../anthropic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: 2026.12.22
+      - name: Build both versions
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          go build -o "$RUNNER_TEMP/after" .
+          git worktree add -q "$RUNNER_TEMP/base" "$(git merge-base "$BASE" HEAD)"
+          go -C "$RUNNER_TEMP/base" build -o "$RUNNER_TEMP/before" .
+      - name: Sign in
+        env:
+          RULE: ${{ vars.EVAL_FEDERATION_RULE_ID }}
+          ORGANIZATION: ${{ vars.EVAL_ORGANIZATION_ID }}
+          SERVICE_ACCOUNT: ${{ vars.EVAL_SERVICE_ACCOUNT_ID }}
+          WORKSPACE: ${{ vars.EVAL_WORKSPACE_ID }}
+        run: |
+          umask 077
+          mkdir -p "$ANTHROPIC_CONFIG_DIR/configs"
+          curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
+            | jq -r .value > "$ANTHROPIC_CONFIG_DIR/identity"
+          jq -n '{
+            version: "1.0",
+            organization_id: env.ORGANIZATION,
+            workspace_id: env.WORKSPACE,
+            authentication: {
+              type: "oidc_federation",
+              federation_rule_id: env.RULE,
+              service_account_id: env.SERVICE_ACCOUNT,
+              identity_token: { source: "file", path: (env.ANTHROPIC_CONFIG_DIR + "/identity") }
+            }
+          }' > "$ANTHROPIC_CONFIG_DIR/configs/eval.json"
+      # An identity token works only once. The first request exchanges it, and
+      # the later ones use the access token that this one leaves in the profile.
+      - name: Send one request
+        run: |
+          go run ./scripts/eval -config scripts/eval/ci.jsonnet -bin "$RUNNER_TEMP/after" -run '^git/new-branch$' -repeat 1 -out "$RUNNER_TEMP/first.json"
+          jq -e 'all(.results[]; .error == null)' "$RUNNER_TEMP/first.json"
+      - name: Measure
+        run: |
+          measure() {
+            go run ./scripts/eval -config scripts/eval/ci.jsonnet -bin "$RUNNER_TEMP/$1" -out "$RUNNER_TEMP/$1.json" > "$RUNNER_TEMP/$1.txt"
+          }
+          measure before & before=$!
+          measure after & after=$!
+          status=0
+          wait "$before" || status=1
+          wait "$after" || status=1
+          for version in before after; do
+            printf '## %s\n\n```\n' "$version"
+            cat "$RUNNER_TEMP/$version.txt"
+            printf '```\n\n'
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
