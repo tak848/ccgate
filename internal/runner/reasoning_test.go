@@ -20,14 +20,15 @@ func TestNewProviderClientCarriesReasoningEffort(t *testing.T) {
 
 	cases := map[string]struct {
 		provider string
+		auth     *config.AuthConfig
 		effort   *string
 		want     string
 	}{
+		"bedrock gets the default":    {provider: "anthropic", auth: &config.AuthConfig{Type: config.AuthTypeBedrock}, want: config.DefaultReasoningEffort},
+		"the opt-out reaches bedrock": {provider: "openai", auth: &config.AuthConfig{Type: config.AuthTypeBedrock}, effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
 		"openai gets the default":     {provider: "openai", want: config.DefaultReasoningEffort},
 		"gemini gets the default":     {provider: "gemini", want: config.DefaultReasoningEffort},
 		"anthropic gets the default":  {provider: "anthropic", want: config.DefaultReasoningEffort},
-		"bedrock gets the default":    {provider: "bedrock", want: config.DefaultReasoningEffort},
-		"the opt-out reaches bedrock": {provider: "bedrock", effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
 		"openai gets an explicit set": {provider: "openai", effort: new(llm.ReasoningEffortLow), want: llm.ReasoningEffortLow},
 		"the opt-out reaches openai":  {provider: "openai", effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
 		"the opt-out reaches gemini":  {provider: "gemini", effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
@@ -36,7 +37,7 @@ func TestNewProviderClientCarriesReasoningEffort(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := config.ProviderConfig{Name: tc.provider, Model: "m", ReasoningEffort: tc.effort}
+			p := config.ProviderConfig{Name: tc.provider, Model: "m", Auth: tc.auth, ReasoningEffort: tc.effort}
 			cli := newProviderClient(tc.provider, p, "key", "")
 
 			var got string

@@ -36,7 +36,7 @@ Relative paths in any layer (`log_path`, `metrics_path`, `auth.path`, …) resol
 | Lists: `allow`, `deny`, `environment` | A layer that sets the field **replaces** the carried-over list (even with `[]`). A layer that omits the field leaves the carried-over list untouched. | Embedded `allow: ["A","B"]` + global `allow: ["X"]` → final `allow: ["X"]`. |
 | Lists: `append_allow`, `append_deny`, `append_environment` | A layer that sets the field **appends** its entries to whatever the previous layers produced. | Embedded `deny: ["A"]` + project `append_deny: ["P"]` → final `deny: ["A","P"]`. |
 | Scalars: `log_*`, `metrics_*`, `fallthrough_strategy`, `include_*` flags | A layer **overwrites** the value per-field when it sets it; layers that omit a field leave the previous value untouched. | Embedded `log_max_size: 5MB` + global `log_max_size: 10MB` → final `log_max_size: 10MB`. |
-| Block: `provider` (`name` / `model` / `aws_region` / `base_url` / `auth` / `timeout_ms` / `reasoning_effort`) | A layer that writes `provider` **replaces the entire block**. | Embedded `provider: {name: anthropic, model: claude-haiku-5-5}` + global `provider: {name: openai, model: gpt-6-luna}` → final `provider: {name: openai, model: gpt-6-luna}`. |
+| Block: `provider` (`name` / `model` / `base_url` / `auth` / `timeout_ms` / `reasoning_effort`) | A layer that writes `provider` **replaces the entire block**. | Embedded `provider: {name: anthropic, model: claude-haiku-5-5}` + global `provider: {name: openai, model: gpt-6-luna}` → final `provider: {name: openai, model: gpt-6-luna}`. |
 
 `provider` is replaced as a unit so that fields from a lower layer (e.g. a proxy `base_url`, or a helper `auth.command`) cannot leak into a different provider when a higher layer switches `name`. To bump only the model, restate the whole block: `provider: {name: anthropic, model: claude-sonnet-4-6}`. When a global layer sets `auth`, any project-local `provider` override must repeat the whole `auth` block or the helper is silently dropped on that project.
 
@@ -52,11 +52,10 @@ If you want repo-wide policy that everyone gets, ship it in your own fork's embe
 
 | Field                    | Type                              | Default                                                                       | Description                                                                                            |
 |--------------------------|-----------------------------------|-------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|
-| `provider.name`          | string                            | `"anthropic"`                                                                 | Provider name. One of `"anthropic"` / `"openai"` / `"gemini"` / `"bedrock"`. See [docs/providers.md](providers.md).   |
+| `provider.name`          | string                            | `"anthropic"`                                                                 | Provider name. One of `"anthropic"` / `"openai"` / `"gemini"`. See [docs/providers.md](providers.md).   |
 | `provider.model`         | string                            | `"claude-haiku-5-5"`                                                          | Model name. See [docs/providers.md](providers.md#model-selection) for selection guidance.              |
-| `provider.aws_region` | string | `""` | [Bedrock](providers.md#amazon-bedrock) only. Defaults to the AWS SDK region. Omit `base_url` and `auth` for Bedrock. |
 | `provider.base_url`      | string                            | `""`                                                                          | API base URL override. Empty = SDK default. See [docs/providers.md#base_url-and-compatible-proxies](providers.md#base_url-and-compatible-proxies). |
-| `provider.auth`          | object (`{type, ...}`)            | (omit = env var)                                                              | Discriminated union for refreshable credentials. `type=exec` / `type=file` / `type=profile`. See [docs/api-key-helper.md](api-key-helper.md). |
+| `provider.auth`          | object (`{type, ...}`)            | (omit = env var)                                                              | Discriminated union for refreshable credentials. `type=exec` / `type=file` / `type=profile` / `type=bedrock`. See [docs/api-key-helper.md](api-key-helper.md). |
 | `provider.timeout_ms`    | int                               | `20000`                                                                       | API timeout (ms). `0` = no timeout.                                                                    |
 | `provider.reasoning_effort` | string                         | `"none"`                                                                      | How much the model reasons before answering. `"none"` / `"minimal"` / `"low"` / `"medium"` / `"high"` / `"xhigh"` / `"max"`, or `""` to send nothing. Not validated by ccgate — accepted values depend on the endpoint; see [docs/providers.md](providers.md#reasoning_effort). |
 | `log_path`               | string                            | `$XDG_STATE_HOME/ccgate/<target>/ccgate.log`                                  | Log file path. Supports `~` for home directory.                                                        |
@@ -98,7 +97,7 @@ Only LLM-driven uncertainty is affected. The runtime-mode fallthroughs continue 
 
 - API call truncated or refused (`api_unusable`)
 - No API key set (`no_apikey`)
-- `provider.name` is not one of `anthropic` / `openai` / `gemini` / `bedrock` (`unknown_provider`)
+- `provider.name` is not one of `anthropic` / `openai` / `gemini` (`unknown_provider`)
 - Claude `permission_mode == "bypassPermissions"` or `"dontAsk"`
 - `tool_name` in `{ExitPlanMode, AskUserQuestion}` (Claude) or `{exit_plan_mode, ask_user_question}` (Devin) — user-interaction tools
 
@@ -165,7 +164,7 @@ ccgate devin  metrics --days 7         # same shape, devin side
 
 `ft_kind` is filled when the LLM returned (or the runtime forced) a fallthrough; the value tells you which fallback path fired (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`). `forced=true` means `fallthrough_strategy` promoted an LLM `fallthrough` into the recorded `decision`.
 
-`credential_source` is set only when `ft_kind=credential_unavailable`. It carries the credential stage that produced (or failed to produce) the credential — `aws` / `exec` / `file` / `cache` / `lock` (matching the keystore-managed `auth.type=exec` / `auth.type=file` paths) plus `profile` (Anthropic-only `auth.type=profile`, which delegates resolution to anthropic-sdk-go and never touches the keystore). The set is open and consumers parsing this field should treat it as a free-form short string and tolerate unknown values rather than enum-validate it.
+`credential_source` is set only when `ft_kind=credential_unavailable`. It carries the credential stage that produced (or failed to produce) the credential — `exec` / `file` / `cache` / `lock` (matching the keystore-managed `auth.type=exec` / `auth.type=file` paths) plus `profile` (Anthropic-only `auth.type=profile`, which delegates resolution to anthropic-sdk-go and never touches the keystore) and `aws` (`auth.type=bedrock`, which delegates resolution to the AWS SDK). The set is open and consumers parsing this field should treat it as a free-form short string and tolerate unknown values rather than enum-validate it.
 
 The `reason` field meaning depends on `ft_kind`:
 
@@ -190,14 +189,14 @@ The `reason` field meaning depends on `ft_kind`:
 | `lock_error`            | flock syscall returned a non-EWOULDBLOCK error (broken lock subsystem; helper exec is skipped).        |
 | `cache_unavailable`     | Cache directory cannot be created or `chmod`'d. Fail-fast (helper exec is skipped). |
 | `provider_auth`         | Provider rejected the credential with HTTP 401 or 403. |
-| `aws_credentials` | AWS credentials could not be loaded or a Bedrock bearer token is set. The `credential_source` is `aws`. |
 | `profile_load`          | `auth.type=profile` could not produce a usable credential before the SDK ran. |
+| `aws_credentials`       | `auth.type=bedrock` could not resolve AWS credentials or a region before sending the request. |
 
 `cache_unavailable` is fail-fast because without the sibling lock file ccgate cannot serialise concurrent helpers and would let them race the broker.
 
 `provider_auth` reaction by `auth.type`: `exec` invalidates the cache so the next fire re-runs the helper, `file` falls through (no cache to clear), `profile` falls through (the SDK's refresh-token loop owns the credential). Env-var keys are not routed here because ccgate cannot rotate env vars and swallowing the rejection would hide user-side misconfiguration. So `credential_unavailable` covers both "credential resolution failed" and "provider received and rejected the credential" (401 / 403).
 
-`profile_load` cause is narrowed by the slog `error_class` field; see the [Recovery checklist in docs/api-key-helper.md](api-key-helper.md#recovery-checklist) for the full label list and triage steps.
+The cause of `profile_load` and `aws_credentials` is narrowed by the slog `error_class` field; see the [Recovery checklist in docs/api-key-helper.md](api-key-helper.md#recovery-checklist) for the full label list and triage steps.
 
 #### Log-only credential warnings (not in metrics)
 

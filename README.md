@@ -244,8 +244,6 @@ The full guide — rule-writing patterns per target (`append_allow`, `append_den
 
 ## Providers and credentials
 
-For Claude with an AWS profile or IAM role, use the [Amazon Bedrock configuration](docs/providers.md#amazon-bedrock). No provider API key or proxy is required.
-
 Switch providers by setting `provider.name` (and `provider.model` if needed) in any layer:
 
 ```jsonnet
@@ -261,11 +259,12 @@ Export the matching API key — see [docs/providers.md#api-keys](docs/providers.
 
 Provider switching, model selection constraints, API key resolution order, and compatible-proxy setup are all consolidated in [docs/providers.md](docs/providers.md).
 
-**Refreshable credentials** (AWS STS, Vertex ADC, OpenAI-compatible gateways with virtual keys, internal key brokers — anything a static env var cannot keep up with) are handled via `provider.auth`. Three shapes are supported:
+**Refreshable credentials** (AWS STS, Vertex ADC, OpenAI-compatible gateways with virtual keys, internal key brokers — anything a static env var cannot keep up with) are handled via `provider.auth`. Four shapes are supported:
 
 - `type=exec` — ccgate runs a **credential helper** command and uses its stdout as the credential, with caching keyed on `expires_at`.
 - `type=file` — ccgate reads a credential file written by an external rotator.
 - `type=profile` — Anthropic-only; ccgate hands an `ant auth login` profile to the SDK and the SDK refresh-token loop owns the credential.
+- `type=bedrock` — Anthropic and OpenAI; ccgate calls Amazon Bedrock with the credentials that the AWS SDK finds, such as an IAM role.
 
 The full helper contract, caching, 401/403 behaviour, and the recovery checklist live in [docs/api-key-helper.md](docs/api-key-helper.md).
 

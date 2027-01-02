@@ -65,7 +65,6 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 
 	opts := []option.RequestOption{
 		option.WithAPIKey(c.APIKey),
-		option.WithMaxRetries(maxRetries),
 		// The SDK refuses to send an API key over http:// by default.
 		// This lifts that for localhost and loopback IPs only, where a
 		// proxy or an LLM on the same machine listens.
@@ -77,8 +76,12 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 	if c.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(c.HTTPClient))
 	}
-	client := openaigo.NewClient(opts...)
+	return DecideWith(ctx, openaigo.NewClient(opts...), p, c.ReasoningEffort)
+}
 
+// DecideWith is Decide for an SDK client that already has its endpoint
+// and credentials. The caller applies the deadline.
+func DecideWith(ctx context.Context, client openaigo.Client, p llm.Prompt, reasoningEffort string) (llm.Result, error) {
 	// json.RawMessage keeps the schema's property order (reason first)
 	// intact on the wire; a map[string]any would be re-sorted
 	// alphabetically by the JSON encoder. See llm.OutputSchemaRaw.
@@ -109,11 +112,11 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		},
 		MaxCompletionTokens: param.NewOpt(int64(maxTokens)),
 	}
-	if c.ReasoningEffort != llm.ReasoningEffortOff {
-		params.ReasoningEffort = shared.ReasoningEffort(c.ReasoningEffort)
+	if reasoningEffort != llm.ReasoningEffortOff {
+		params.ReasoningEffort = shared.ReasoningEffort(reasoningEffort)
 	}
 
-	message, err := client.Chat.Completions.New(ctx, params)
+	message, err := client.Chat.Completions.New(ctx, params, option.WithMaxRetries(maxRetries))
 	if err != nil {
 		return llm.Result{}, fmt.Errorf("openai API: %w", err)
 	}

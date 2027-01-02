@@ -15,9 +15,6 @@
         "model": {
           "type": "string"
         },
-        "aws_region": {
-          "type": "string"
-        },
         "base_url": {
           "type": "string"
         },
@@ -101,6 +98,24 @@
                 "profile": {
                   "type": "string",
                   "description": "Anthropic profile name (the value `ant auth login --profile \u003cname\u003e` writes to \u003cconfig_dir\u003e/credentials/\u003cname\u003e.json). Empty/omitted lets the SDK resolve $ANTHROPIC_PROFILE → active_config → \"default\". Anthropic provider only."
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "type"
+              ]
+            },
+            {
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "bedrock"
+                },
+                "region": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "AWS region of the Bedrock Runtime endpoint. Omit to use AWS_REGION or the shared AWS configuration. Anthropic and OpenAI providers only."
                 }
               },
               "additionalProperties": false,

@@ -49,14 +49,17 @@ const (
 	// (e.g. 120 000) if your helper takes longer.
 	DefaultAuthTimeoutMS = 30_000
 
-	// AuthTypeExec / AuthTypeFile / AuthTypeProfile are the
-	// AuthConfig.Type values. AuthTypeProfile is anthropic-only and
-	// delegates credential resolution to the Anthropic SDK's profile
+	// AuthTypeExec / AuthTypeFile / AuthTypeProfile / AuthTypeBedrock
+	// are the AuthConfig.Type values. AuthTypeProfile is anthropic-only
+	// and delegates credential resolution to the Anthropic SDK's profile
 	// loader (`ant auth login` produces the credentials on disk and
-	// the SDK refreshes the access token in-process).
+	// the SDK refreshes the access token in-process). AuthTypeBedrock
+	// signs requests with the AWS SDK's credential chain and sends them
+	// to Amazon Bedrock; it works with anthropic and openai.
 	AuthTypeExec    = "exec"
 	AuthTypeFile    = "file"
 	AuthTypeProfile = "profile"
+	AuthTypeBedrock = "bedrock"
 
 	// AuthShellBash / AuthShellPowerShell are the accepted
 	// AuthConfig.Shell values, mirroring the Claude Code hook
@@ -182,9 +185,6 @@ func (c Config) ShouldIncludeRecentTranscriptInPrompt() bool {
 type ProviderConfig struct {
 	Name  string `json:"name"`
 	Model string `json:"model"`
-	// AWSRegion selects the Bedrock Runtime endpoint and signing region.
-	// Empty uses the AWS SDK's region resolution.
-	AWSRegion string `json:"aws_region,omitempty"`
 	// BaseURL is passed verbatim to the underlying SDK's WithBaseURL.
 	// ccgate does NOT normalize the path — each SDK has its own
 	// convention for what the base URL should include:
@@ -195,7 +195,8 @@ type ProviderConfig struct {
 	//   - anthropic-sdk-go defaults to "https://api.anthropic.com/" and
 	//                   appends "v1/messages" itself, so overrides
 	//                   stop at the host root (e.g. "https://my-proxy").
-	// Empty value uses the SDK default.
+	// Empty value uses the SDK default, or the region's Bedrock Runtime
+	// endpoint when Auth.Type is AuthTypeBedrock.
 	BaseURL string `json:"base_url,omitempty"`
 	// Auth selects an alternative credential source for the provider.
 	// When nil, ccgate reads the credential from the regular env vars
@@ -227,7 +228,8 @@ type ProviderConfig struct {
 // on the wrong branch. See docs/api-key-helper.md for the full
 // reference (output formats, caching rules, examples).
 type AuthConfig struct {
-	// Type discriminates: AuthTypeExec, AuthTypeFile, or AuthTypeProfile.
+	// Type discriminates: AuthTypeExec, AuthTypeFile, AuthTypeProfile, or
+	// AuthTypeBedrock.
 	Type string `json:"type"`
 	// Shell selects bash (default) or powershell for type=exec; see
 	// keystore.shellInvocation for the launch details.
@@ -244,13 +246,17 @@ type AuthConfig struct {
 	// the type=exec / type=file branches that name their value fields
 	// after the value itself (`command`, `path`).
 	Profile string `json:"profile,omitempty"`
+	// Region is the AWS region for type=bedrock. Empty uses the AWS
+	// SDK's region resolution.
+	Region string `json:"region,omitempty"`
 	// RefreshMarginMS is the early-refresh slack in milliseconds
 	// (default 60 000). >= 0; 0 disables the guard.
 	RefreshMarginMS *int `json:"refresh_margin_ms,omitempty"`
 	// TimeoutMS bounds one Resolve call: lock + helper exec for
 	// type=exec, file read for type=file (default 30 000). > 0.
-	// type=profile delegates the credential lifecycle to the SDK so
-	// the field is rejected there (no ccgate-side I/O to bound).
+	// type=profile and type=bedrock delegate the credential lifecycle to
+	// an SDK so the field is rejected there. provider.timeout_ms covers
+	// credential resolution for type=bedrock.
 	TimeoutMS *int `json:"timeout_ms,omitempty"`
 	// CacheKey is a secret-free salt for the cache fingerprint
 	// (type=exec only). Used as-is; pull env values via jsonnet
@@ -303,7 +309,7 @@ func (a AuthConfig) GetTimeout() time.Duration {
 
 // JSONSchema implements jsonschema.customSchemaImpl so the generated
 // schemas/{claude,codex}.schema.json present `provider.auth` as a
-// `oneOf` over the type=exec, type=file, and type=profile branches,
+// `oneOf` over the type=exec, type=file, type=profile, and type=bedrock branches,
 // mirroring the validate() rules (required field per type,
 // additionalProperties false). Editor users get the same
 // mutual-exclusion feedback that runtime validate would give them at
@@ -316,6 +322,7 @@ func (AuthConfig) JSONSchema() *jsonschema.Schema {
 			authExecBranchSchema(),
 			authFileBranchSchema(),
 			authProfileBranchSchema(),
+			authBedrockBranchSchema(),
 		},
 	}
 }
@@ -354,6 +361,18 @@ func authProfileBranchSchema() *jsonschema.Schema {
 	props := orderedmap.New[string, *jsonschema.Schema]()
 	props.Set("type", &jsonschema.Schema{Type: "string", Const: AuthTypeProfile})
 	props.Set("profile", &jsonschema.Schema{Type: "string", Description: "Anthropic profile name (the value `ant auth login --profile <name>` writes to <config_dir>/credentials/<name>.json). Empty/omitted lets the SDK resolve $ANTHROPIC_PROFILE → active_config → \"default\". Anthropic provider only."})
+	return &jsonschema.Schema{
+		Type:                 "object",
+		Required:             []string{"type"},
+		Properties:           props,
+		AdditionalProperties: jsonschema.FalseSchema,
+	}
+}
+
+func authBedrockBranchSchema() *jsonschema.Schema {
+	props := orderedmap.New[string, *jsonschema.Schema]()
+	props.Set("type", &jsonschema.Schema{Type: "string", Const: AuthTypeBedrock})
+	props.Set("region", &jsonschema.Schema{Type: "string", MinLength: new(uint64(1)), Description: "AWS region of the Bedrock Runtime endpoint. Omit to use AWS_REGION or the shared AWS configuration. Anthropic and OpenAI providers only."})
 	return &jsonschema.Schema{
 		Type:                 "object",
 		Required:             []string{"type"},
@@ -759,7 +778,7 @@ func mergeConfigJSON(data string, cfg *Config) error {
 		return fmt.Errorf("unmarshal config: %w", err)
 	}
 
-	// `provider` is a tightly-coupled block: name / model / aws_region / base_url /
+	// `provider` is a tightly-coupled block: name / model / base_url /
 	// timeout_ms / auth describe one provider together, and per-field
 	// merge across layers produces incoherent combinations (e.g. a
 	// higher layer switching `name` while a lower layer's `base_url`

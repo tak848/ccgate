@@ -19,6 +19,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,14 @@ const PermissionModePlan = "plan"
 // metrics.Entry so the field has a uniform meaning.
 const credentialSourceProfile = "profile"
 
-const credentialSourceAWS = "aws"
+// credentialSourceAWS and reasonAWSCredentials are the same kind of
+// labels for auth.type=bedrock: the credentials come from the AWS SDK's
+// credential chain. The source also marks a request that goes to Bedrock,
+// whose errors need their own handling.
+const (
+	credentialSourceAWS  = "aws"
+	reasonAWSCredentials = "aws_credentials"
+)
 
 // HookInput is the on-the-wire JSON Claude Code and Codex CLI both
 // deliver to the PermissionRequest hook. Fields that only one of the
@@ -438,7 +446,7 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 	}
 	// kind != "" means resolveAPIKey produced a fallthrough classifier
 	// (no_apikey / unknown_provider / credential_unavailable). The
-	// profile and Bedrock success paths return kind="" with an empty
+	// auth.type=profile and auth.type=bedrock paths return kind="" with an empty
 	// apiKey because the SDK resolves credentials itself, so the
 	// previous `apiKey == ""` guard would have short-circuited it.
 	if kind != "" {
@@ -466,10 +474,11 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 	res, err := client.Decide(ctx, p)
 	if err != nil {
 		if errors.Is(err, bedrock.ErrCredentialsUnavailable) {
+			// bedrock.Client already logged the secret-free error_class.
 			slog.Warn("AWS credentials unavailable, falling through",
 				"kind", llm.FallthroughKindCredentialUnavailable,
-				"reason", "aws_credentials", "source", credentialSourceAWS)
-			return llm.Decision{}, false, llm.FallthroughKindCredentialUnavailable, "aws_credentials", credentialSourceAWS, res.Usage, nil
+				"reason", reasonAWSCredentials, "source", credentialSourceAWS)
+			return llm.Decision{}, false, llm.FallthroughKindCredentialUnavailable, reasonAWSCredentials, credentialSourceAWS, res.Usage, nil
 		}
 		// auth.type=profile preflight / load / auto-login failures
 		// surface as a typed sentinel from anthropic.Client. Catch
@@ -505,9 +514,10 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 		// as a normal API error and let the existing exit-1 path
 		// run.
 		//
-		// Bedrock can also reject the role's permission on the model.
-		if status, ok := providerAuthStatus(err); ok && (cfg.Provider.Auth != nil || source == credentialSourceAWS) {
-			if cfg.Provider.Auth != nil && cfg.Provider.Auth.Type == config.AuthTypeExec {
+		// With auth.type=bedrock, a 403 can also mean that the role has
+		// no permission on the model.
+		if status, ok := providerAuthStatus(err); ok && cfg.Provider.Auth != nil {
+			if cfg.Provider.Auth.Type == config.AuthTypeExec {
 				invalidateAuthCache(cfg.Provider, ro.cacheTarget, providerName, baseURL)
 			}
 			// Deliberately do NOT log the raw err string. Both
@@ -516,19 +526,29 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 			// might echo a credential / token / request signature
 			// in its 401/403 body. Log only the secret-free
 			// triage fields.
-			slog.Warn("provider rejected credential, falling through",
+			attrs := []any{
 				"kind", llm.FallthroughKindCredentialUnavailable,
 				"reason", string(keystore.ReasonProviderAuth),
 				"source", source,
 				"status", status,
 				"provider", cfg.Provider.Name,
-			)
+			}
+			if source == credentialSourceAWS {
+				// Tells a missing IAM permission (AccessDeniedException)
+				// from an expired credential. The message stays out: AWS
+				// echoes signed headers in signature errors.
+				attrs = append(attrs, "error_type", awsErrorType(sdkErrorResponse(err)))
+			}
+			slog.Warn("provider rejected credential, falling through", attrs...)
 			return llm.Decision{}, false, llm.FallthroughKindCredentialUnavailable, string(keystore.ReasonProviderAuth), source, res.Usage, nil
 		}
 		// Non-auth API errors (rate limit / 5xx / network) and
 		// env-var-path 401/403 keep the existing exit-1 path.
 		// Strip the raw response body so a chatty proxy cannot
 		// leak credentials into ccgate.log.
+		if source == credentialSourceAWS {
+			return llm.Decision{}, false, "", "", "", res.Usage, redactBedrockError(err)
+		}
 		return llm.Decision{}, false, "", "", "", res.Usage, redactProviderError(cfg.Provider.Name, err)
 	}
 	if res.Unusable {
@@ -656,6 +676,55 @@ func errorEnvelopeMessage(rawJSON string) string {
 		return ""
 	}
 	return envelope.Error.Message
+}
+
+// sdkErrorResponse returns the HTTP response behind an SDK's API error,
+// or nil. Both SDKs put the body back after reading it.
+func sdkErrorResponse(err error) *http.Response {
+	if anth, ok := errors.AsType[*anthropicsdk.Error](err); ok {
+		return anth.Response
+	}
+	if oai, ok := errors.AsType[*openaisdk.Error](err); ok {
+		return oai.Response
+	}
+	return nil
+}
+
+// awsErrorType returns the exception name of a Bedrock error, which AWS
+// sends in a header, optionally followed by a colon and a URL.
+func awsErrorType(resp *http.Response) string {
+	if resp == nil {
+		return ""
+	}
+	name, _, _ := strings.Cut(resp.Header.Get("X-Amzn-Errortype"), ":")
+	return name
+}
+
+// redactBedrockError is redactProviderError for auth.type=bedrock. AWS
+// puts the error type and request ID in headers, and neither SDK parses
+// its body: {"message":"..."} when AWS rejects the request, possibly
+// {"error":{"type":"...","message":"..."}} from Chat Completions.
+func redactBedrockError(err error) error {
+	resp := sdkErrorResponse(err)
+	if resp == nil {
+		return redactProviderError("bedrock", err)
+	}
+	requestID := resp.Header.Get("X-Amzn-Requestid")
+	if resp.Body == nil {
+		return providerAPIError("bedrock", resp.StatusCode, awsErrorType(resp), "", requestID)
+	}
+	var body struct {
+		Message string `json:"message"`
+		Error   struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if decodeErr := json.NewDecoder(resp.Body).Decode(&body); decodeErr != nil {
+		slog.Warn("cannot parse the Bedrock error body", "error", decodeErr)
+	}
+	return providerAPIError("bedrock", resp.StatusCode,
+		cmp.Or(awsErrorType(resp), body.Error.Type), cmp.Or(body.Message, body.Error.Message), requestID)
 }
 
 // providerAuthStatus type-checks the error against the
@@ -843,14 +912,13 @@ func redactedUserMessage(user string) string {
 //
 // The order is fixed:
 //
-//  1. Bedrock delegates to the AWS credential chain without a key.
-//  2. provider.auth (auth.type=exec / auth.type=file) via
+//  1. provider.auth (auth.type=exec / auth.type=file) via
 //     internal/keystore. Configured-but-failing helpers fall through
 //     with credential_unavailable rather than silently dropping back
 //     to env vars (silent fallback would mask helper bugs).
-//  3. CCGATE_<PROVIDER>_API_KEY then <PROVIDER>_API_KEY for the
+//  2. CCGATE_<PROVIDER>_API_KEY then <PROVIDER>_API_KEY for the
 //     known providers; anything else returns unknown_provider.
-//  4. Nothing set: no_apikey for the known providers.
+//  3. Nothing set: no_apikey for the known providers.
 //
 // Unknown providers short-circuit BEFORE the auth branch runs.
 // Otherwise a typo like provider.name = "opena1" with an
@@ -861,7 +929,8 @@ func redactedUserMessage(user string) string {
 // provider name is unrecognised.
 //
 // Returns (key, fallthroughKind, reason, source, err). On success
-// `fallthroughKind` is empty and SDK-managed providers need no key. On
+// `fallthroughKind` is empty and `key` is non-empty, except for
+// auth.type=profile and auth.type=bedrock, where an SDK owns the credential. On
 // fallthrough-class outcomes `key` is empty and the caller emits
 // the upstream prompt without exiting 1. `err` is only set when
 // keystore.Resolve produced one (used for log enrichment, not for
@@ -871,17 +940,17 @@ func resolveAPIKey(ctx context.Context, p config.ProviderConfig, providerName, t
 		slog.Info("unknown provider, falling through", "provider", providerName)
 		return "", llm.FallthroughKindUnknownProvider, "", "", nil
 	}
-	if providerName == "bedrock" {
-		return "", "", "", credentialSourceAWS, nil
-	}
 
 	if p.Auth != nil {
-		// auth.type=profile delegates credential resolution to the
-		// Anthropic SDK at request time, so runner returns
-		// (key="", kind="") and lets newProviderClient seed the
-		// profile fields on anthropic.Client.
-		if p.Auth.Type == config.AuthTypeProfile {
+		// auth.type=profile and auth.type=bedrock delegate credential
+		// resolution to an SDK at request time, so runner returns
+		// (key="", kind="") and lets newProviderClient build a client
+		// that does it.
+		switch p.Auth.Type {
+		case config.AuthTypeProfile:
 			return "", "", "", credentialSourceProfile, nil
+		case config.AuthTypeBedrock:
+			return "", "", "", credentialSourceAWS, nil
 		}
 		opts := keystore.Options{
 			ProviderName:   providerName,
@@ -943,7 +1012,7 @@ func resolveAPIKey(ctx context.Context, p config.ProviderConfig, providerName, t
 // real key to.
 func isKnownProvider(name string) bool {
 	switch name {
-	case "anthropic", "openai", "gemini", "bedrock":
+	case "anthropic", "openai", "gemini":
 		return true
 	}
 	return false
@@ -951,9 +1020,10 @@ func isKnownProvider(name string) bool {
 
 func newProviderClient(providerName string, p config.ProviderConfig, apiKey, baseURL string) llm.Provider {
 	effort := p.GetReasoningEffort()
+	if p.Auth != nil && p.Auth.Type == config.AuthTypeBedrock {
+		return &bedrock.Client{Provider: providerName, Region: p.Auth.Region, BaseURL: baseURL, ReasoningEffort: effort}
+	}
 	switch providerName {
-	case "bedrock":
-		return &bedrock.Client{Region: p.AWSRegion, ReasoningEffort: effort}
 	case "openai":
 		return &openai.Client{APIKey: apiKey, BaseURL: baseURL, ReasoningEffort: effort}
 	case "gemini":

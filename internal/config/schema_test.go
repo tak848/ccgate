@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -78,9 +79,8 @@ func TestClaudeOnlyPromptContextKeys(t *testing.T) {
 	}
 }
 
-// assertAuthOneOf checks that `provider.auth.oneOf` has exactly
-// three branches whose `type.const` values cover "exec", "file",
-// and "profile" (in any order), each marked
+// assertAuthOneOf checks that `provider.auth.oneOf` has exactly one
+// branch per auth type (in any order), each marked
 // `additionalProperties: false`, with the expected `required`
 // field set.
 func assertAuthOneOf(t *testing.T, path string) {
@@ -110,8 +110,9 @@ func assertAuthOneOf(t *testing.T, path string) {
 	if err := json.Unmarshal(doc.Properties.Provider.Properties.Auth, &auth); err != nil {
 		t.Fatalf("%s: parse provider.auth: %v", path, err)
 	}
-	if len(auth.OneOf) != 3 {
-		t.Fatalf("%s: provider.auth.oneOf must have 3 branches, got %d", path, len(auth.OneOf))
+	wantTypes := []string{AuthTypeExec, AuthTypeFile, AuthTypeProfile, AuthTypeBedrock}
+	if len(auth.OneOf) != len(wantTypes) {
+		t.Fatalf("%s: provider.auth.oneOf must have %d branches, got %d", path, len(wantTypes), len(auth.OneOf))
 	}
 
 	seen := map[string]bool{}
@@ -137,10 +138,8 @@ func assertAuthOneOf(t *testing.T, path string) {
 		if raw, ok := branch.Properties["type"]; ok {
 			_ = json.Unmarshal(raw, &typeProp)
 		}
-		switch typeProp.Const {
-		case "exec", "file", "profile":
-		default:
-			t.Fatalf("%s branch %d: type.const must be \"exec\", \"file\", or \"profile\", got %q", path, i, typeProp.Const)
+		if !slices.Contains(wantTypes, typeProp.Const) {
+			t.Fatalf("%s branch %d: type.const must be one of %q, got %q", path, i, wantTypes, typeProp.Const)
 		}
 		if seen[typeProp.Const] {
 			t.Fatalf("%s: duplicate branch for type=%q", path, typeProp.Const)
@@ -162,9 +161,6 @@ func assertAuthOneOf(t *testing.T, path string) {
 			t.Fatalf("%s exec branch: required must include \"command\", got %v",
 				path, branch.Required)
 		}
-	}
-	if !seen["exec"] || !seen["file"] || !seen["profile"] {
-		t.Fatalf("%s: provider.auth.oneOf must cover exec, file, and profile, got %v", path, seen)
 	}
 }
 

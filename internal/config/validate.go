@@ -17,22 +17,6 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Provider.Model) == "" {
 		errs = append(errs, fmt.Errorf("provider.model must not be empty"))
 	}
-	if strings.EqualFold(c.Provider.Name, "bedrock") {
-		if c.Provider.Auth != nil {
-			errs = append(errs, errors.New("bedrock uses the AWS credential chain, remove provider.auth"))
-		}
-		if strings.TrimSpace(c.Provider.BaseURL) != "" {
-			errs = append(errs, errors.New("bedrock derives the endpoint from its region, remove provider.base_url"))
-		}
-		if !bedrock.ValidModel(c.Provider.Model) {
-			errs = append(errs, errors.New("provider.model must be a Bedrock Claude model ID or inference profile"))
-		}
-		if c.Provider.AWSRegion != "" && !bedrock.ValidRegion(c.Provider.AWSRegion) {
-			errs = append(errs, errors.New("invalid provider.aws_region"))
-		}
-	} else if c.Provider.AWSRegion != "" {
-		errs = append(errs, errors.New("provider.aws_region is only supported for bedrock"))
-	}
 	if c.Provider.TimeoutMS != nil && *c.Provider.TimeoutMS < 0 {
 		errs = append(errs, fmt.Errorf("provider.timeout_ms must not be negative, got %d", *c.Provider.TimeoutMS))
 	}
@@ -47,6 +31,12 @@ func (c Config) Validate() error {
 		if strings.ToLower(strings.TrimSpace(c.Provider.Name)) != "anthropic" {
 			errs = append(errs, fmt.Errorf(`provider.auth.type=%q is only supported when provider.name="anthropic"`, AuthTypeProfile))
 		}
+	}
+	// type=bedrock needs a protocol that Bedrock Runtime speaks, which
+	// provider.name selects. An unknown name is left to the runner, which
+	// falls through instead of failing.
+	if c.Provider.Auth != nil && c.Provider.Auth.Type == AuthTypeBedrock && strings.EqualFold(strings.TrimSpace(c.Provider.Name), "gemini") {
+		errs = append(errs, fmt.Errorf(`provider.auth.type=%q is only supported when provider.name is "anthropic" or "openai"`, AuthTypeBedrock))
 	}
 	if c.LogMaxSize != nil && *c.LogMaxSize < 0 {
 		errs = append(errs, fmt.Errorf("log_max_size must not be negative, got %d", *c.LogMaxSize))
@@ -79,7 +69,11 @@ func (c Config) Validate() error {
 //     refresh_margin_ms / timeout_ms are allowed (timeout bounds
 //     the file read for stalled mounts). command / cache_key /
 //     shell are forbidden.
+//   - type=profile: see validateAuthProfile.
+//   - type=bedrock: region optional. Everything else is forbidden.
 //   - type unknown / empty: rejected.
+//
+// region is forbidden for every type but bedrock.
 //
 // Auth omitted entirely (nil) means env-var fallback, which Validate
 // always accepts here — the resolution path is exercised in runner.
@@ -87,19 +81,51 @@ func validateAuth(a *AuthConfig) error {
 	if a == nil {
 		return nil
 	}
+	var regionErr error
+	if a.Region != "" && a.Type != AuthTypeBedrock {
+		regionErr = fmt.Errorf("provider.auth.region is only allowed when type=%q", AuthTypeBedrock)
+	}
 	switch a.Type {
 	case AuthTypeExec:
-		return validateAuthExec(a)
+		return errors.Join(validateAuthExec(a), regionErr)
 	case AuthTypeFile:
-		return validateAuthFile(a)
+		return errors.Join(validateAuthFile(a), regionErr)
 	case AuthTypeProfile:
-		return validateAuthProfile(a)
+		return errors.Join(validateAuthProfile(a), regionErr)
+	case AuthTypeBedrock:
+		return validateAuthBedrock(a)
 	case "":
-		return fmt.Errorf("provider.auth.type must be set to %q, %q, or %q", AuthTypeExec, AuthTypeFile, AuthTypeProfile)
+		return fmt.Errorf("provider.auth.type must be set to %q, %q, %q, or %q", AuthTypeExec, AuthTypeFile, AuthTypeProfile, AuthTypeBedrock)
 	default:
-		return fmt.Errorf("provider.auth.type %q is not supported (allowed: %q, %q, %q)",
-			a.Type, AuthTypeExec, AuthTypeFile, AuthTypeProfile)
+		return fmt.Errorf("provider.auth.type %q is not supported (allowed: %q, %q, %q, %q)",
+			a.Type, AuthTypeExec, AuthTypeFile, AuthTypeProfile, AuthTypeBedrock)
 	}
+}
+
+// validateAuthBedrock rejects the fields of the other types. The AWS SDK
+// owns the credential lifecycle, and AWS_PROFILE selects the AWS profile.
+func validateAuthBedrock(a *AuthConfig) error {
+	var errs []error
+	if a.Region != "" && !bedrock.ValidRegion(a.Region) {
+		errs = append(errs, fmt.Errorf("provider.auth.region %q is not an AWS region", a.Region))
+	}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"command", a.Command != ""},
+		{"shell", a.Shell != ""},
+		{"path", a.Path != nil},
+		{"profile", a.Profile != ""},
+		{"refresh_margin_ms", a.RefreshMarginMS != nil},
+		{"timeout_ms", a.TimeoutMS != nil},
+		{"cache_key", a.CacheKey != ""},
+	} {
+		if f.set {
+			errs = append(errs, fmt.Errorf("provider.auth.%s is not supported when type=%q", f.name, AuthTypeBedrock))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func validateAuthExec(a *AuthConfig) error {

@@ -10,7 +10,7 @@ package llm
 // spells it differently and the clients own their own mapping:
 //
 //   - openai / gemini send it verbatim as `reasoning_effort`.
-//   - Claude (anthropic and bedrock) has no "none" effort level. `output_config.effort` is
+//   - anthropic has no "none" effort level. `output_config.effort` is
 //     only low|medium|high|xhigh|max, and the parameter that actually
 //     stops Claude from thinking is `thinking`. So the anthropic
 //     client maps None to `thinking: {type: "disabled"}` alone, and
