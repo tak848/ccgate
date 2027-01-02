@@ -2,13 +2,16 @@ package metrics
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,14 +99,75 @@ type ToolSummary struct {
 	ForcedDeny  int    `json:"forced_deny"`
 }
 
+// Outcomes splits the counted entries into groups that do not overlap and
+// add up to Total. The Allow / Deny / Fallthrough columns cannot answer
+// "how often was the LLM unsure", because fallthrough_strategy moves those
+// entries into Allow or Deny.
+type Outcomes struct {
+	Total    int            `json:"total"`
+	LLMAllow int            `json:"llm_allow"`
+	LLMDeny  int            `json:"llm_deny"`
+	Unsure   UnsureOutcomes `json:"llm_unsure"`
+	// NotJudged counts the entries without an LLM verdict (missing
+	// credentials, bypassPermissions, ...), by FallthroughKind.
+	NotJudged       int            `json:"not_judged"`
+	NotJudgedByKind map[string]int `json:"not_judged_by_kind,omitempty"`
+	Errors          int            `json:"errors"`
+}
+
+// UnsureOutcomes says what happened to the requests for which the LLM
+// returned fallthrough. The last three fields add up to Total.
+type UnsureOutcomes struct {
+	Total          int `json:"total"`
+	AutoAllowed    int `json:"auto_allowed"`
+	AutoDenied     int `json:"auto_denied"`
+	PassedUpstream int `json:"passed_upstream"`
+}
+
+// unknownKind labels entries that have no verdict and no FallthroughKind.
+const unknownKind = "unknown"
+
+func (o *Outcomes) add(e Entry) {
+	o.Total++
+	switch {
+	case e.Decision == "error" || e.Error != "":
+		o.Errors++
+	case e.FallthroughKind == llm.FallthroughKindLLM:
+		o.Unsure.Total++
+		switch e.Decision {
+		case "allow":
+			o.Unsure.AutoAllowed++
+		case "deny":
+			o.Unsure.AutoDenied++
+		default:
+			o.Unsure.PassedUpstream++
+		}
+	case e.Decision == "allow":
+		o.LLMAllow++
+	case e.Decision == "deny":
+		o.LLMDeny++
+	default:
+		o.NotJudged++
+		if o.NotJudgedByKind == nil {
+			o.NotJudgedByKind = make(map[string]int)
+		}
+		o.NotJudgedByKind[cmp.Or(e.FallthroughKind, unknownKind)]++
+	}
+}
+
 // ToolInputSummary aggregates entries sharing the same tool name and
 // structured tool_input. Used for "Top fallthrough commands" / "Top deny
 // commands" sections. ToolInput is emitted verbatim (no omitempty) so
 // consumers can distinguish "all fields empty" from "a literal (no input)".
+//
+// ForcedAllow / ForcedDeny are the part of Count that fallthrough_strategy
+// decided, so a row in FallthroughTop does not read as Count prompts.
 type ToolInputSummary struct {
-	ToolName  string          `json:"tool"`
-	ToolInput ToolInputFields `json:"tool_input"`
-	Count     int             `json:"count"`
+	ToolName    string          `json:"tool"`
+	ToolInput   ToolInputFields `json:"tool_input"`
+	Count       int             `json:"count"`
+	ForcedAllow int             `json:"forced_allow"`
+	ForcedDeny  int             `json:"forced_deny"`
 }
 
 // FullReport is the complete metrics report.
@@ -116,8 +180,13 @@ type ToolInputSummary struct {
 // DenyTop excludes forced denies — those stem from LLM uncertainty and
 // belong in FallthroughTop, not the "rule-driven deny" surface.
 type FullReport struct {
-	Period         string             `json:"period"`
-	DataRange      string             `json:"data_range,omitempty"`
+	Period    string `json:"period"`
+	DataRange string `json:"data_range,omitempty"`
+	// PossiblyIncomplete is true when entries of the period may have been
+	// rotated out of the files.
+	PossiblyIncomplete bool `json:"possibly_incomplete"`
+	// Outcomes covers every entry in the period.
+	Outcomes       Outcomes           `json:"outcomes"`
 	AutomationRate float64            `json:"automation_rate"`
 	Daily          []DailySummary     `json:"daily"`
 	Tools          []ToolSummary      `json:"tools"`
@@ -148,7 +217,7 @@ type CredentialFailureSummary struct {
 // silently skipped (so callers can pass legacy paths as fallbacks).
 // Both `<path>` and `<path>.1` (rotated) are read for every entry.
 func PrintReport(w io.Writer, paths []string, opts ReportOptions) error {
-	report, cutoff, err := buildReport(paths, opts)
+	report, err := buildReport(paths, opts)
 	if err != nil {
 		return err
 	}
@@ -159,11 +228,11 @@ func PrintReport(w io.Writer, paths []string, opts ReportOptions) error {
 		return enc.Encode(report)
 	}
 
-	printTable(w, report, cutoff)
+	printTable(w, report)
 	return nil
 }
 
-func buildReport(paths []string, opts ReportOptions) (FullReport, time.Time, error) {
+func buildReport(paths []string, opts ReportOptions) (FullReport, error) {
 	if opts.Days <= 0 {
 		opts.Days = DefaultReportDays
 	}
@@ -177,42 +246,63 @@ func buildReport(paths []string, opts ReportOptions) (FullReport, time.Time, err
 	now := time.Now()
 	cutoff := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -opts.Days+1)
 
-	entries, err := readEntries(paths, cutoff)
+	entries, possiblyIncomplete, err := readEntries(paths, cutoff)
 	if err != nil {
-		return FullReport{}, cutoff, err
+		return FullReport{}, err
 	}
 
-	return aggregate(entries, opts.Days, detailsTop), cutoff, nil
+	report := aggregate(entries, opts.Days, detailsTop)
+	report.PossiblyIncomplete = possiblyIncomplete
+	return report, nil
 }
 
-func readEntries(paths []string, cutoff time.Time) ([]Entry, error) {
+// readEntries returns the entries since cutoff, and whether some may be
+// missing. Rotation keeps one old file and drops the one before it, so
+// entries can only be missing when a rotated file exists and even the
+// oldest entry left for that path is newer than cutoff.
+func readEntries(paths []string, cutoff time.Time) ([]Entry, bool, error) {
 	var entries []Entry
+	possiblyIncomplete := false
 
 	for _, path := range paths {
-		// Read both current and rotated file for each path.
-		for _, p := range []string{path + ".1", path} {
-			more, err := readEntriesFromFile(p, cutoff)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, more...)
+		rotated, err := readEntriesFromFile(path+".1", cutoff)
+		if err != nil {
+			return nil, false, err
+		}
+		current, err := readEntriesFromFile(path, cutoff)
+		if err != nil {
+			return nil, false, err
+		}
+		entries = append(entries, rotated.entries...)
+		entries = append(entries, current.entries...)
+		if rotated.exists && !rotated.reachesCutoff && !current.reachesCutoff {
+			possiblyIncomplete = true
 		}
 	}
 
-	return entries, nil
+	return entries, possiblyIncomplete, nil
 }
 
-func readEntriesFromFile(path string, cutoff time.Time) ([]Entry, error) {
+// fileEntries is what readEntriesFromFile found in one file.
+type fileEntries struct {
+	entries []Entry
+	exists  bool
+	// reachesCutoff is true when the file also holds entries from before
+	// the cutoff.
+	reachesCutoff bool
+}
+
+func readEntriesFromFile(path string, cutoff time.Time) (fileEntries, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return fileEntries{}, nil
 		}
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return fileEntries{}, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 
-	var entries []Entry
+	result := fileEntries{exists: true}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -225,14 +315,15 @@ func readEntriesFromFile(path string, cutoff time.Time) ([]Entry, error) {
 			continue
 		}
 		if e.Timestamp.Before(cutoff) {
+			result.reachesCutoff = true
 			continue
 		}
-		entries = append(entries, e)
+		result.entries = append(result.entries, e)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scanning %s: %w", path, err)
+		return fileEntries{}, fmt.Errorf("scanning %s: %w", path, err)
 	}
-	return entries, nil
+	return result, nil
 }
 
 type aggKey struct {
@@ -255,6 +346,7 @@ func aggregate(entries []Entry, days int, detailsTop int) FullReport {
 	var minTS, maxTS time.Time
 	loc := time.Now().Location()
 	var totalAll, totalAllowDeny int
+	var outcomes Outcomes
 	for _, e := range entries {
 		// user_interaction fallthrough (ExitPlanMode / AskUserQuestion) is a
 		// hard-coded tool-name skip where ccgate contributed no decision. The
@@ -279,6 +371,7 @@ func aggregate(entries []Entry, days int, detailsTop int) FullReport {
 		}
 		ds.Total++
 		totalAll++
+		outcomes.add(e)
 		ds.TotalInputTokens += e.InputTokens
 		ds.TotalOutputTokens += e.OutputTokens
 		ds.AvgElapsedMS += float64(e.ElapsedMS)
@@ -400,6 +493,7 @@ func aggregate(entries []Entry, days int, detailsTop int) FullReport {
 	return FullReport{
 		Period:             fmt.Sprintf("last %d days", days),
 		DataRange:          dataRange,
+		Outcomes:           outcomes,
 		AutomationRate:     overallRate,
 		Daily:              daily,
 		Tools:              tools,
@@ -441,6 +535,14 @@ func bumpToolInputSummary(m map[aggKey]*ToolInputSummary, e Entry) {
 		m[k] = s
 	}
 	s.Count++
+	if e.Forced {
+		switch e.Decision {
+		case "allow":
+			s.ForcedAllow++
+		case "deny":
+			s.ForcedDeny++
+		}
+	}
 }
 
 // rankToolInputSummaries sorts with a deterministic tie-breaker so the
@@ -577,7 +679,7 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func printTable(w io.Writer, report FullReport, cutoff time.Time) {
+func printTable(w io.Writer, report FullReport) {
 	fmt.Fprintf(w, "ccgate metrics (%s)\n", report.Period)
 	if report.DataRange != "" {
 		fmt.Fprintf(w, "Data range: %s\n", report.DataRange)
@@ -589,15 +691,12 @@ func printTable(w io.Writer, report FullReport, cutoff time.Time) {
 		return
 	}
 
-	// Warn if the earliest data is newer than cutoff (data may be incomplete due to rotation).
-	if len(report.Daily) > 0 {
-		oldest := report.Daily[len(report.Daily)-1].Date
-		cutoffDate := cutoff.Format("2006-01-02")
-		if oldest > cutoffDate {
-			fmt.Fprintln(w, "Note: data limited by file rotation")
-			fmt.Fprintln(w)
-		}
+	if report.PossiblyIncomplete {
+		fmt.Fprintln(w, "Note: older entries of this period may have been rotated out")
+		fmt.Fprintln(w)
 	}
+
+	printOutcomes(w, report.Outcomes)
 
 	cw := computeColumnWidths(report.Daily)
 
@@ -631,7 +730,7 @@ func printTable(w io.Writer, report FullReport, cutoff time.Time) {
 			cw.outTok, humanInt(ds.TotalOutputTokens))
 	}
 
-	fmt.Fprintf(w, "\nAutomation rate: %.1f%% ((allow+deny) / total)\n", report.AutomationRate*100)
+	fmt.Fprintf(w, "\nAutomation rate: %.1f%% ((allow+deny) / total%s)\n", report.AutomationRate*100, forcedNote(report.Outcomes.Unsure))
 
 	if len(report.Tools) > 0 {
 		fmt.Fprintln(w)
@@ -645,6 +744,72 @@ func printTable(w io.Writer, report FullReport, cutoff time.Time) {
 	printTopSection(w, "Top fallthrough commands", report.FallthroughTop)
 	printTopSection(w, "Top deny commands", report.DenyTop)
 	printCredentialFailures(w, report.CredentialFailures)
+}
+
+// forcedNote tells readers of the automation rate how many of its
+// decisions the LLM did not make.
+func forcedNote(u UnsureOutcomes) string {
+	forced := u.AutoAllowed + u.AutoDenied
+	if forced == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", including %s decided by fallthrough_strategy", humanInt(int64(forced)))
+}
+
+// printOutcomes renders Outcomes as rows that add up to the total, with
+// the breakdown of the unsure ones indented below.
+func printOutcomes(w io.Writer, o Outcomes) {
+	type row struct {
+		label string
+		count int
+		note  string
+	}
+	rows := []row{
+		{label: "LLM allowed", count: o.LLMAllow},
+		{label: "LLM denied", count: o.LLMDeny},
+		{label: "LLM was unsure", count: o.Unsure.Total},
+	}
+	if o.Unsure.Total > 0 {
+		rows = append(rows,
+			row{label: "  auto-allowed", count: o.Unsure.AutoAllowed, note: "fallthrough_strategy=allow"},
+			row{label: "  auto-denied", count: o.Unsure.AutoDenied, note: "fallthrough_strategy=deny"},
+			row{label: "  passed upstream", count: o.Unsure.PassedUpstream, note: "prompt of the AI tool"},
+		)
+	}
+	rows = append(rows,
+		row{label: "Not judged", count: o.NotJudged, note: formatKinds(o.NotJudgedByKind)},
+		row{label: "Errors", count: o.Errors},
+	)
+
+	labelWidth, countWidth := 0, 0
+	for _, r := range rows {
+		labelWidth = maxInt(labelWidth, len(r.label))
+		countWidth = maxInt(countWidth, len(humanInt(int64(r.count))))
+	}
+	fmt.Fprintf(w, "Outcomes of %s requests:\n", humanInt(int64(o.Total)))
+	for _, r := range rows {
+		line := fmt.Sprintf("  %-*s  %*s  %5.1f%%", labelWidth, r.label, countWidth, humanInt(int64(r.count)), percent(r.count, o.Total))
+		if r.note != "" {
+			line += "  " + r.note
+		}
+		fmt.Fprintln(w, line)
+	}
+	fmt.Fprintln(w)
+}
+
+func percent(n, total int) float64 {
+	if total == 0 {
+		return 0
+	}
+	return float64(n) / float64(total) * 100
+}
+
+func formatKinds(kinds map[string]int) string {
+	parts := make([]string, 0, len(kinds))
+	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
+		parts = append(parts, fmt.Sprintf("%s %s", kind, humanInt(int64(kinds[kind]))))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // printCredentialFailures renders the new section. It deliberately
@@ -680,7 +845,7 @@ func printTopSection(w io.Writer, title string, summaries []ToolInputSummary) {
 	for i, s := range summaries {
 		toolWidth = maxInt(toolWidth, len(s.ToolName))
 		countWidth = maxInt(countWidth, len(humanInt(int64(s.Count))))
-		formatted[i] = formatToolInputLine(s.ToolInput)
+		formatted[i] = forcedLabel(s) + formatToolInputLine(s.ToolInput)
 	}
 	for i, s := range summaries {
 		fmt.Fprintf(w, "  %-*s  %*s  %s\n",
@@ -688,4 +853,20 @@ func printTopSection(w io.Writer, title string, summaries []ToolInputSummary) {
 			countWidth, humanInt(int64(s.Count)),
 			formatted[i])
 	}
+}
+
+// forcedLabel marks a row whose requests fallthrough_strategy decided, in
+// whole or in part.
+func forcedLabel(s ToolInputSummary) string {
+	var parts []string
+	if s.ForcedAllow > 0 {
+		parts = append(parts, fmt.Sprintf("%s auto-allowed", humanInt(int64(s.ForcedAllow))))
+	}
+	if s.ForcedDeny > 0 {
+		parts = append(parts, fmt.Sprintf("%s auto-denied", humanInt(int64(s.ForcedDeny))))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[" + strings.Join(parts, ", ") + "] "
 }

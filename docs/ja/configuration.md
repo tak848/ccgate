@@ -121,6 +121,25 @@ ccgate codex  metrics --days 7         # codex 側も同 shape
 ccgate devin  metrics --days 7         # devin 側も同 shape
 ```
 
+### 判定の内訳 (Outcomes)
+
+レポートの先頭に、全リクエストを重なりなく分けた内訳を表示します。合計は総数と一致します。
+
+| 行                | JSON (`outcomes`)            | 意味                                                                                     |
+|-------------------|------------------------------|------------------------------------------------------------------------------------------|
+| `LLM allowed`     | `llm_allow`                  | LLM が `allow` を返した                                                                  |
+| `LLM denied`      | `llm_deny`                   | LLM が `deny` を返した                                                                   |
+| `LLM was unsure`  | `llm_unsure.total`           | LLM が `fallthrough` を返した。その後どうなったかは字下げした行に出る                    |
+| `auto-allowed`    | `llm_unsure.auto_allowed`    | `fallthrough_strategy=allow` で許可した                                                  |
+| `auto-denied`     | `llm_unsure.auto_denied`     | `fallthrough_strategy=deny` で拒否した                                                   |
+| `passed upstream` | `llm_unsure.passed_upstream` | AI ツール側に任せた。通常は permission prompt が出る                                     |
+| `Not judged`      | `not_judged`                 | credential が無いなどの理由で判定していない。`not_judged_by_kind` に `ft_kind` ごとの件数が入る |
+| `Errors`          | `errors`                     | エラーで終わった                                                                         |
+
+LLM が判断できなかった回数は `LLM was unsure` で確認します。`Fall` 列には、`fallthrough_strategy` が決めた分が含まれません。上位の fallthrough コマンドではその分に `[N auto-allowed]` が付きます (JSON では `forced_allow` / `forced_deny`)。
+
+`possibly_incomplete` は、ローテーションで期間内のエントリが消えた可能性があるときに `true` になります。
+
 ### 日次テーブル列
 
 | 列          | 意味                                                                                                       |
