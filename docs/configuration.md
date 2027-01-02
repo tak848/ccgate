@@ -156,6 +156,7 @@ ccgate devin  metrics --days 7         # same shape, devin side
 
 ```json
 {
+  "id": "7255426d",
   "ts": "2026-04-26T12:34:56.789Z",
   "sid": "session-abc",
   "tool": "Bash",
@@ -174,9 +175,15 @@ ccgate devin  metrics --days 7         # same shape, devin side
   "error": "",
   "tool_input": {
     "command": "ls -la"
-  }
+  },
+  "cwd": "/path/to/repo",
+  "transcript": "/path/to/transcript.jsonl",
+  "transcript_size": 123456,
+  "tool_input_hash": "0123456789abcdef"
 }
 ```
+
+`id` names the entry in [`ccgate <target> log`](debugging.md). `cwd`, `transcript`, `transcript_size`, and `tool_input_hash` let that command judge the request again. `user_request` is what you said, when the operation was allowed because of it.
 
 `ft_kind` is filled when the LLM returned (or the runtime forced) a fallthrough; the value tells you which fallback path fired (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`, `protected_file`, `unverified_request`). `forced=true` means `fallthrough_strategy` promoted an LLM `fallthrough` into the recorded `decision`.
 

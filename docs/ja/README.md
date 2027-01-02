@@ -303,6 +303,7 @@ ccgate devin  metrics                 # Devin 側も同じ形
 - [providers.md](providers.md) — Provider 切替、 API キー、 base_url、 互換 proxy
 - [rule-tuning.md](rule-tuning.md) — ルールチューニングの入り口 (defaults 確認、 append vs 置換、 3 パターン例、 iteration workflow)
 - [configuration.md](configuration.md) — 設定 layering、 全フィールド reference、 fallthrough_strategy 詳細、 メトリクス出力
+- [debugging.md](debugging.md) — 拒否された理由の調べ方と、別のルールでの試し方
 - [api-key-helper.md](api-key-helper.md) — `provider.auth` リファレンス (helper の契約、 キャッシュ、 401/403 挙動、 復旧手順)
 - [claude-code.md](claude-code.md) — Claude Code 固有の HookInput
 - [codex-cli.md](codex-cli.md) — Codex CLI 固有の HookInput
@@ -316,12 +317,21 @@ ccgate                                       stdin から HookInput JSON を読�
 ccgate claude                                bare ccgate と等価 (新規ユーザー向け推奨表記)
 ccgate claude init [-p] [-o FILE] [-f]       Claude Code 用の埋込デフォルトを出力
 ccgate claude metrics [...]                  Claude Code のメトリクス集計
+ccgate claude log [ID] [...]                 直近の判定の一覧、または 1 件の詳細を表示
+ccgate claude check                          設定を確認 (LLM に 1 回リクエストを送る)
+ccgate claude --dry-run [--config FILE]      stdin のリクエストを、記録せずに判定
 ccgate codex                                 stdin から HookInput JSON を読み込む (Codex CLI hook)
 ccgate codex init [-p] [-o FILE] [-f]        Codex CLI 用の埋込デフォルトを出力
 ccgate codex metrics [...]                   Codex CLI のメトリクス集計
+ccgate codex log [ID] [...]                  直近の判定の一覧、または 1 件の詳細を表示
+ccgate codex check                           設定を確認 (LLM に 1 回リクエストを送る)
+ccgate codex --dry-run [--config FILE]       stdin のリクエストを、記録せずに判定
 ccgate devin                                 stdin から HookInput JSON を読み込む (Devin hook)
 ccgate devin init [-p] [-o FILE] [-f]        Devin 用の埋込デフォルトを出力
 ccgate devin metrics [...]                   Devin のメトリクス集計
+ccgate devin log [ID] [...]                  直近の判定の一覧、または 1 件の詳細を表示
+ccgate devin check                           設定を確認 (LLM に 1 回リクエストを送る)
+ccgate devin --dry-run [--config FILE]       stdin のリクエストを、記録せずに判定
 ```
 
 top-level の `ccgate init` / `ccgate metrics` は実 subcommand ではなく、 per-target 形式への 1 行案内を出して exit `2` します。

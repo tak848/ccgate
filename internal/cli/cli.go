@@ -6,7 +6,8 @@
 //	ccgate claude                                       -> claude.Run     (explicit)
 //	ccgate claude init                                  -> claude.Init
 //	ccgate claude metrics                               -> claude.Metrics
-//	ccgate codex / devin                                -> codex.Run / devin.Run (+ init / metrics)
+//	ccgate claude --dry-run / log / check               -> inspect
+//	ccgate codex / devin                                -> codex.Run / devin.Run (+ the same subcommands)
 //	ccgate init / ccgate metrics                        -> deprecated     (exit 2 with migration hint)
 //
 // Bare `ccgate` is the canonical Claude Code hook invocation and will
@@ -45,8 +46,6 @@ type CLI struct {
 // process's args/stdin/stdout/stderr and propagate the returned exit
 // code.
 func Run(version string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	claude.SetBuildVersion(version)
-
 	// No args: behave like the legacy bare `ccgate` invocation —
 	// pipe-driven hook on stdin, friendly usage on a tty. This path
 	// must keep working forever; existing user settings refer to it.
@@ -102,7 +101,17 @@ type kongExit struct{ code int }
 
 func dispatch(kctx *kong.Context, cli *CLI, version string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch kctx.Command() {
+	case "claude log", "claude log <id>":
+		return runLog(claude.Target(), cli.Claude.Log, stdout, stderr)
+	case "claude check":
+		return runCheck(claude.Target(), cli.Claude.Check, stdout, stderr)
 	case "claude", "claude hook":
+		if flags := cli.Claude.Hook.HookFlags; flags.DryRun {
+			return runDryRun(claude.Target(), flags, stdin, stdout, stderr)
+		} else if flags != (HookFlags{}) {
+			fmt.Fprintln(stderr, "error: --config and --json need --dry-run")
+			return exitUsage
+		}
 		if isTerminal(stdin) {
 			printUsage(stderr, version)
 			return 0
@@ -124,7 +133,17 @@ func dispatch(kctx *kong.Context, cli *CLI, version string, stdin io.Reader, std
 			AsJSON:     cli.Claude.Metrics.JSON,
 			DetailsTop: cli.Claude.Metrics.Details,
 		})
+	case "codex log", "codex log <id>":
+		return runLog(codex.Target(), cli.Codex.Log, stdout, stderr)
+	case "codex check":
+		return runCheck(codex.Target(), cli.Codex.Check, stdout, stderr)
 	case "codex", "codex hook":
+		if flags := cli.Codex.Hook.HookFlags; flags.DryRun {
+			return runDryRun(codex.Target(), flags, stdin, stdout, stderr)
+		} else if flags != (HookFlags{}) {
+			fmt.Fprintln(stderr, "error: --config and --json need --dry-run")
+			return exitUsage
+		}
 		if isTerminal(stdin) {
 			printUsage(stderr, version)
 			return 0
@@ -146,7 +165,17 @@ func dispatch(kctx *kong.Context, cli *CLI, version string, stdin io.Reader, std
 			AsJSON:     cli.Codex.Metrics.JSON,
 			DetailsTop: cli.Codex.Metrics.Details,
 		})
+	case "devin log", "devin log <id>":
+		return runLog(devin.Target(), cli.Devin.Log, stdout, stderr)
+	case "devin check":
+		return runCheck(devin.Target(), cli.Devin.Check, stdout, stderr)
 	case "devin", "devin hook":
+		if flags := cli.Devin.Hook.HookFlags; flags.DryRun {
+			return runDryRun(devin.Target(), flags, stdin, stdout, stderr)
+		} else if flags != (HookFlags{}) {
+			fmt.Fprintln(stderr, "error: --config and --json need --dry-run")
+			return exitUsage
+		}
 		if isTerminal(stdin) {
 			printUsage(stderr, version)
 			return 0
@@ -227,14 +256,23 @@ Usage:
   ccgate claude                              Same as above (explicit form).
   ccgate claude init [-p] [-o FILE] [-f]     Output the embedded Claude Code defaults.
   ccgate claude metrics [--days N] [--json]  Show Claude Code metrics.
+  ccgate claude log [ID] [--only OUTCOME]    Show the latest requests, or one in detail.
+  ccgate claude check                        Check the setup.
+  ccgate claude --dry-run [--config FILE]    Judge the request on stdin without recording it.
 
   ccgate codex                               Read HookInput JSON from stdin (Codex CLI hook, experimental).
   ccgate codex init [-p] [-o FILE] [-f]      Output the embedded Codex CLI defaults.
   ccgate codex metrics [--days N] [--json]   Show Codex CLI metrics.
+  ccgate codex log [ID] [--only OUTCOME]     Show the latest requests, or one in detail.
+  ccgate codex check                         Check the setup.
+  ccgate codex --dry-run [--config FILE]     Judge the request on stdin without recording it.
 
   ccgate devin                               Read HookInput JSON from stdin (Devin hook).
   ccgate devin init [-p] [-o FILE] [-f]      Output the embedded Devin defaults.
   ccgate devin metrics [--days N] [--json]   Show Devin metrics.
+  ccgate devin log [ID] [--only OUTCOME]     Show the latest requests, or one in detail.
+  ccgate devin check                         Check the setup.
+  ccgate devin --dry-run [--config FILE]     Judge the request on stdin without recording it.
 
   ccgate clm [--days N] [--json]             Shortcut for 'ccgate claude metrics'.
   ccgate com [--days N] [--json]             Shortcut for 'ccgate codex metrics'.

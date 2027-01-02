@@ -156,6 +156,7 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
 
 ```json
 {
+  "id": "7255426d",
   "ts": "2026-04-26T12:34:56.789Z",
   "sid": "session-abc",
   "tool": "Bash",
@@ -174,9 +175,15 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
   "error": "",
   "tool_input": {
     "command": "ls -la"
-  }
+  },
+  "cwd": "/path/to/repo",
+  "transcript": "/path/to/transcript.jsonl",
+  "transcript_size": 123456,
+  "tool_input_hash": "0123456789abcdef"
 }
 ```
+
+`id` は [`ccgate <target> log`](debugging.md) で指定する ID です。`cwd`・`transcript`・`transcript_size`・`tool_input_hash` は、このコマンドがリクエストを判定し直すために使います。`user_request` には、ユーザーの依頼を理由に許可したとき、その発言が入ります。
 
 `ft_kind` は LLM (またはランタイム) が fallthrough を返したときに埋まり、どの fallback path が発火したかを示します (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`, `protected_file`, `unverified_request`)。`forced=true` は `fallthrough_strategy` が LLM `fallthrough` を `decision` に promote したことを意味します。
 

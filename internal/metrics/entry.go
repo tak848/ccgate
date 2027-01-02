@@ -28,6 +28,8 @@ type ToolInputFields struct {
 // discriminator: "exec" lines up with auth.type=exec and "file"
 // with auth.type=file.
 type Entry struct {
+	// ID names the entry in `ccgate <target> log`.
+	ID               string    `json:"id,omitempty"`
 	Timestamp        time.Time `json:"ts"`
 	SessionID        string    `json:"sid,omitempty"`
 	ToolName         string    `json:"tool"`
@@ -47,4 +49,17 @@ type Entry struct {
 	ElapsedMS         int64           `json:"elapsed_ms"`
 	Error             string          `json:"error,omitempty"`
 	ToolInput         ToolInputFields `json:"tool_input,omitzero"`
+
+	// Cwd, TranscriptPath and TranscriptSize are enough to judge the request
+	// again. The conversation is not copied: the first TranscriptSize bytes
+	// of the transcript are what the LLM could see.
+	Cwd            string `json:"cwd,omitempty"`
+	TranscriptPath string `json:"transcript,omitempty"`
+	TranscriptSize int64  `json:"transcript_size,omitempty"`
+	// ToolInputHash finds the full input in the transcript. See
+	// HashToolInput.
+	ToolInputHash string `json:"tool_input_hash,omitempty"`
+	// UserRequest quotes what the user said when the operation was allowed
+	// because of it.
+	UserRequest string `json:"user_request,omitempty"`
 }

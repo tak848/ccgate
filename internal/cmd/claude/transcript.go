@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tak848/ccgate/internal/prompt"
+	"github.com/tak848/ccgate/internal/runner"
 )
 
 const transcriptReadBuffer = 1024 * 1024
@@ -115,27 +116,59 @@ type contentBlock struct {
 
 // loadConversation reads what the user said and which tools Claude
 // called from the whole transcript. An approval can be far from the end,
-// because tool results make up most of a transcript.
-func loadConversation(path string) ([]prompt.ConversationEntry, error) {
+// because tool results make up most of a transcript. size is the number of
+// bytes to read, or 0 for all.
+func loadConversation(path string, size int64) ([]prompt.ConversationEntry, error) {
 	if path == "" {
 		return nil, nil
 	}
+	p := transcriptParser{calls: map[string]prompt.ConversationEntry{}}
+	err := readLines(path, size, func(line []byte, _ int64) { p.add(line) })
+	return p.entries, err
+}
+
+// toolCalls lists the calls of the tool in the whole transcript.
+func toolCalls(path, tool string) ([]runner.ToolCall, error) {
+	var calls []runner.ToolCall
+	err := readLines(path, 0, func(line []byte, end int64) {
+		var e transcriptEntry
+		if err := unmarshal(line, &e); err != nil || e.Type != "assistant" {
+			return
+		}
+		_, blocks := parseContent(e.Message.Content)
+		for _, b := range blocks {
+			if b.Type == "tool_use" && b.Name == tool {
+				calls = append(calls, runner.ToolCall{Input: bytes.Clone(b.Input), End: end})
+			}
+		}
+	})
+	return calls, err
+}
+
+// readLines calls add with each line and the position after it. The line is
+// valid during the call. size is the number of bytes to read, or 0 for all.
+func readLines(path string, size int64, add func(line []byte, end int64)) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open transcript: %w", err)
+		return fmt.Errorf("open transcript: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
-	p := transcriptParser{calls: map[string]prompt.ConversationEntry{}}
-	r := bufio.NewReaderSize(f, transcriptReadBuffer)
+	var source io.Reader = f
+	if size > 0 {
+		source = io.LimitReader(f, size)
+	}
+	r := bufio.NewReaderSize(source, transcriptReadBuffer)
+	var end int64
 	for {
 		line, err := readLine(r)
-		p.add(line)
+		end += int64(len(line))
+		add(line, end)
 		if errors.Is(err, io.EOF) {
-			return p.entries, nil
+			return nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read transcript: %w", err)
+			return fmt.Errorf("read transcript: %w", err)
 		}
 	}
 }

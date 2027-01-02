@@ -9,11 +9,12 @@ type DevinCmd struct {
 	Hook    DevinHookCmd    `cmd:"" default:"withargs" name:"hook" help:"Run the Devin hook from stdin (default; same as 'ccgate devin')."`
 	Init    DevinInitCmd    `cmd:""                                help:"Output the embedded Devin default configuration."`
 	Metrics DevinMetricsCmd `cmd:""                                help:"Show Devin usage metrics."`
+	Log     LogCmd          `cmd:"" help:"Show the latest Devin requests and their outcome, or one of them in detail."`
+	Check   CheckCmd        `cmd:"" help:"Check the setup for Devin. Sends one request to the LLM."`
 }
 
-// DevinHookCmd is a marker struct so kong has a "subcommand" to make
-// default. The actual hook orchestration is dispatched in cli.go.
-type DevinHookCmd struct{}
+// DevinHookCmd is the default subcommand. The actual hook orchestration is dispatched in cli.go.
+type DevinHookCmd struct{ HookFlags }
 
 // DevinInitCmd backs `ccgate devin init`.
 type DevinInitCmd struct {

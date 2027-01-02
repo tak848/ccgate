@@ -21,6 +21,8 @@ package runner
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,6 +99,11 @@ type HookInput struct {
 	// Devin-only (correlation ids; not forwarded to the LLM)
 	PromptID  string `json:"prompt_id,omitempty"`
 	ToolUseID string `json:"tool_use_id,omitempty"`
+
+	// TranscriptSize limits how much of the transcript is read. No AI tool
+	// sends it. `ccgate <target> log --input` prints it, so that judging an
+	// old request again does not take later messages into account.
+	TranscriptSize int64 `json:"transcript_size,omitempty"`
 }
 
 // HookToolInput is the canonical parsed view of tool_input shared by
@@ -188,7 +195,7 @@ type runtimeOptions struct {
 	encodeOutput          func(eventName string, d llm.Decision) any
 	promptSection         func(cfg config.Config) string
 	loadStaticPermissions func(cwd string) any
-	loadConversation      func(transcriptPath string) []prompt.ConversationEntry
+	loadConversation      func(transcriptPath string, size int64) []prompt.ConversationEntry
 	hookFiles             func(projectRoot string) []string
 	// protected is set by Run.
 	protected protectedFiles
@@ -263,7 +270,9 @@ func WithStaticPermissions(fn func(cwd string) any) Option {
 // that led to the operation. The system prompt explains the conversation
 // only when a target has one. Targets whose transcript format ccgate does
 // not read (Codex, Devin) do not pass this option.
-func WithConversation(fn func(transcriptPath string) []prompt.ConversationEntry) Option {
+//
+// size is the number of bytes to read from the start, or 0 for all.
+func WithConversation(fn func(transcriptPath string, size int64) []prompt.ConversationEntry) Option {
 	return func(o *runtimeOptions) { o.loadConversation = fn }
 }
 
@@ -321,8 +330,6 @@ func Run(stdin io.Reader, stdout io.Writer, opts config.LoadOptions, runOpts ...
 	logger, cleanup := initLogger(cfg.ResolveLogPath(), cfg.IsLogDisabled(), cfg.GetLogMaxSize())
 	defer cleanup()
 	slog.SetDefault(logger)
-	ro.protected = newProtectedFiles(lr, input, ro.hookFiles)
-
 	slog.Info("hook invoked",
 		"tool", input.ToolName,
 		"permission_mode", input.PermissionMode,
@@ -331,13 +338,16 @@ func Run(stdin io.Reader, stdout io.Writer, opts config.LoadOptions, runOpts ...
 		"config_source", string(lr.Source),
 	)
 
-	start := time.Now()
-	decision, hasDecision, kind, reason, credSource, usage, runErr := decide(ctx, cfg, input, ro)
-	elapsed := time.Since(start)
+	decision, hasDecision, entry, runErr := judge(ctx, lr, input, ro)
+	elapsed := time.Duration(entry.ElapsedMS) * time.Millisecond
 
 	if !cfg.IsMetricsDisabled() {
-		entry := buildMetricsEntry(start, elapsed, input, cfg, decision, hasDecision, kind, reason, credSource, usage, runErr)
+		entry.ID = newEntryID()
 		metrics.Record(cfg.ResolveMetricsPath(), cfg.GetMetricsMaxSize(), entry)
+		if decision.Behavior == llm.BehaviorDeny && ro.cacheTarget != "" {
+			// The agent reads this, and can find out more on its own.
+			decision.Message += fmt.Sprintf(" (details: ccgate %s log %s)", ro.cacheTarget, entry.ID)
+		}
 	}
 
 	if runErr != nil {
@@ -364,7 +374,7 @@ func Run(stdin io.Reader, stdout io.Writer, opts config.LoadOptions, runOpts ...
 		return 1
 	}
 	if !hasDecision {
-		slog.Info("no decision (fallthrough)", "kind", kind, "tool", input.ToolName, "elapsed_ms", elapsed.Milliseconds())
+		slog.Info("no decision (fallthrough)", "kind", entry.FallthroughKind, "tool", input.ToolName, "elapsed_ms", elapsed.Milliseconds())
 		return 0
 	}
 
@@ -378,6 +388,24 @@ func Run(stdin io.Reader, stdout io.Writer, opts config.LoadOptions, runOpts ...
 		return 1
 	}
 	return 0
+}
+
+// judge decides the request and describes the outcome as a metrics entry.
+func judge(ctx context.Context, lr config.LoadResult, in HookInput, ro runtimeOptions) (llm.Decision, bool, metrics.Entry, error) {
+	ro.protected = newProtectedFiles(lr, in, ro.hookFiles)
+	start := time.Now()
+	decision, hasDecision, kind, reason, credSource, usage, err := decide(ctx, lr.Config, in, ro)
+	entry := buildMetricsEntry(start, time.Since(start), in, lr.Config, decision, hasDecision, kind, reason, credSource, usage, err)
+	return decision, hasDecision, entry, err
+}
+
+// newEntryID returns a short random ID. It only has to be unique among the
+// entries that are kept.
+func newEntryID() string {
+	const entryIDBytes = 4
+	id := make([]byte, entryIDBytes)
+	_, _ = rand.Read(id) // never returns an error
+	return hex.EncodeToString(id)
 }
 
 // resolveCwdFallback fills in a missing HookInput.Cwd: first the
@@ -571,7 +599,7 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 			slog.Warn("allowed at a request the user did not make, falling through")
 			return llm.Decision{}, false, llm.FallthroughKindUnverifiedRequest, res.Output.Reason, "", res.Usage, nil
 		}
-		return llm.Decision{Behavior: llm.BehaviorAllow}, true, "", res.Output.Reason, "", res.Usage, nil
+		return llm.Decision{Behavior: llm.BehaviorAllow, UserRequest: res.Output.UserRequest}, true, "", res.Output.Reason, "", res.Usage, nil
 	case llm.BehaviorDeny:
 		msg := strings.TrimSpace(res.Output.DenyMessage)
 		if msg == "" {
@@ -880,7 +908,7 @@ func buildPrompt(cfg config.Config, in HookInput, ro runtimeOptions) (llm.Prompt
 	}
 	var conversation []prompt.ConversationEntry
 	if includeRecentTranscript && in.TranscriptPath != "" {
-		conversation = ro.loadConversation(in.TranscriptPath)
+		conversation = ro.loadConversation(in.TranscriptPath, in.TranscriptSize)
 	}
 	user, err := json.MarshalIndent(pi, "", "  ")
 	if err != nil {
@@ -1106,6 +1134,10 @@ func buildMetricsEntry(
 		PermissionMode: in.PermissionMode,
 		Model:          cfg.Provider.Model,
 		ElapsedMS:      elapsed.Milliseconds(),
+		Cwd:            in.Cwd,
+		TranscriptPath: in.TranscriptPath,
+		TranscriptSize: cmp.Or(in.TranscriptSize, fileSize(in.TranscriptPath)),
+		UserRequest:    truncateStr(decision.UserRequest, maxTruncateLen),
 	}
 
 	switch {
@@ -1137,6 +1169,11 @@ func buildMetricsEntry(
 		entry.OutputTokens = usage.OutputTokens
 	}
 
+	if hash, err := metrics.HashToolInput(in.ToolInputRaw); err != nil {
+		slog.Warn("tool input not hashed", "error", err)
+	} else {
+		entry.ToolInputHash = hash
+	}
 	entry.ToolInput = metrics.CapToolInput(metrics.ToolInputFields{
 		Command:  in.ToolInput.Command,
 		FilePath: in.ToolInput.FilePath,
@@ -1144,6 +1181,15 @@ func buildMetricsEntry(
 		Pattern:  in.ToolInput.Pattern,
 	})
 	return entry
+}
+
+// fileSize returns 0 when there is no such file.
+func fileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
 }
 
 func truncateStr(s string, maxLen int) string {

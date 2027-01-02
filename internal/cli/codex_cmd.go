@@ -9,11 +9,12 @@ type CodexCmd struct {
 	Hook    CodexHookCmd    `cmd:"" default:"withargs" name:"hook" help:"Run the Codex CLI hook from stdin (default; same as 'ccgate codex')."`
 	Init    CodexInitCmd    `cmd:""                                help:"Output the embedded Codex CLI default configuration."`
 	Metrics CodexMetricsCmd `cmd:""                                help:"Show Codex CLI usage metrics."`
+	Log     LogCmd          `cmd:"" help:"Show the latest Codex CLI requests and their outcome, or one of them in detail."`
+	Check   CheckCmd        `cmd:"" help:"Check the setup for Codex CLI. Sends one request to the LLM."`
 }
 
-// CodexHookCmd is a marker struct so kong has a "subcommand" to make
-// default. The actual hook orchestration is dispatched in cli.go.
-type CodexHookCmd struct{}
+// CodexHookCmd is the default subcommand. The actual hook orchestration is dispatched in cli.go.
+type CodexHookCmd struct{ HookFlags }
 
 // CodexInitCmd backs `ccgate codex init`.
 type CodexInitCmd struct {

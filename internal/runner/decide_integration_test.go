@@ -314,7 +314,7 @@ func TestDecideChecksWhoMadeTheRequest(t *testing.T) {
 			_, hasDecision, kind, _, _, _, err := decide(t.Context(), cfg,
 				HookInput{ToolName: "Bash", ToolInput: HookToolInput{Command: "gh pr merge 13"}, TranscriptPath: "transcript.jsonl"},
 				runtimeOptions{
-					loadConversation: func(string) []prompt.ConversationEntry { return conversation },
+					loadConversation: func(string, int64) []prompt.ConversationEntry { return conversation },
 					providerFactory: func(string, config.ProviderConfig, string, string) llm.Provider {
 						return &fakeProvider{out: llm.Output{Reason: "the user asked", Behavior: llm.BehaviorAllow, UserRequest: tc.quote}}
 					},

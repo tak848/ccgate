@@ -9,11 +9,12 @@ type ClaudeCmd struct {
 	Hook    ClaudeHookCmd    `cmd:"" default:"withargs" name:"hook" help:"Run the Claude Code hook from stdin (default; same as bare 'ccgate' or 'ccgate claude')."`
 	Init    ClaudeInitCmd    `cmd:""                                help:"Output the embedded Claude Code default configuration."`
 	Metrics ClaudeMetricsCmd `cmd:""                                help:"Show Claude Code usage metrics."`
+	Log     LogCmd           `cmd:"" help:"Show the latest Claude Code requests and their outcome, or one of them in detail."`
+	Check   CheckCmd         `cmd:"" help:"Check the setup for Claude Code. Sends one request to the LLM."`
 }
 
-// ClaudeHookCmd is a marker struct so kong has a "subcommand" to make
-// default. The actual hook orchestration is dispatched in cli.go.
-type ClaudeHookCmd struct{}
+// ClaudeHookCmd is the default subcommand. The actual hook orchestration is dispatched in cli.go.
+type ClaudeHookCmd struct{ HookFlags }
 
 // ClaudeInitCmd backs `ccgate claude init`.
 type ClaudeInitCmd struct {

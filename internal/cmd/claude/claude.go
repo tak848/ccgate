@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 
 	"github.com/tak848/ccgate/internal/config"
 	"github.com/tak848/ccgate/internal/metrics"
@@ -77,14 +76,25 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 		fmt.Fprintf(os.Stderr, "ccgate claude: %v\n", err)
 		return 1
 	}
-	return runner.Run(stdin, stdout, opts,
-		runner.WithTargetName("Claude Code"),
-		runner.WithCacheTarget("claude"),
-		runner.WithPromptSection(claudeTargetSection),
-		runner.WithStaticPermissions(staticPermissionsHook),
-		runner.WithConversation(conversationHook),
-		runner.WithHookFiles(hookFiles),
-	)
+	return runner.Run(stdin, stdout, opts, Target().Options...)
+}
+
+// Target describes Claude Code to the commands that are not the hook.
+func Target() runner.Target {
+	return runner.Target{
+		Name:        "claude",
+		ShellTool:   "Bash",
+		LoadOptions: LoadOptions,
+		ToolCalls:   toolCalls,
+		Options: []runner.Option{
+			runner.WithTargetName("Claude Code"),
+			runner.WithCacheTarget("claude"),
+			runner.WithPromptSection(claudeTargetSection),
+			runner.WithStaticPermissions(staticPermissionsHook),
+			runner.WithConversation(conversationHook),
+			runner.WithHookFiles(hookFiles),
+		},
+	}
 }
 
 // hookFiles lists the settings files Claude Code reads hooks from.
@@ -107,8 +117,8 @@ func staticPermissionsHook(cwd string) any {
 	return sp
 }
 
-func conversationHook(path string) []prompt.ConversationEntry {
-	entries, err := loadConversation(path)
+func conversationHook(path string, size int64) []prompt.ConversationEntry {
+	entries, err := loadConversation(path, size)
 	if err != nil {
 		// transcript is best-effort context; never fail the hook on it.
 		slog.Warn("transcript not read", "error", err)
@@ -185,20 +195,3 @@ func Metrics(stdout io.Writer, stderr io.Writer, cwd string, opts MetricsOptions
 	}
 	return 0
 }
-
-// Version returns the build version baked into the binary, or "dev".
-func Version() string {
-	if v := buildVersion; v != "dev" {
-		return v
-	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	return "dev"
-}
-
-var buildVersion = "dev"
-
-// SetBuildVersion forwards the linker-injected version into this
-// package so cli/ does not need to thread it through every call.
-func SetBuildVersion(v string) { buildVersion = v }

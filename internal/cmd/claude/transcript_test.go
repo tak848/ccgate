@@ -158,7 +158,7 @@ func TestLoadConversation(t *testing.T) {
 			for _, l := range tc.lines {
 				lines = append(lines, jsonLine(t, l))
 			}
-			got, err := loadConversation(writeTranscript(t, lines...))
+			got, err := loadConversation(writeTranscript(t, lines...), 0)
 			if err != nil {
 				t.Fatalf("loadConversation: %v", err)
 			}
@@ -176,7 +176,7 @@ func TestLoadConversationReadsTheWholeFile(t *testing.T) {
 
 	long := jsonLine(t, toolResult("x", strings.Repeat("o", 2*transcriptReadBuffer), false))
 	path := writeTranscript(t, jsonLine(t, typed("first")), long, "not json", long, jsonLine(t, typed("last")))
-	got, err := loadConversation(path)
+	got, err := loadConversation(path, 0)
 	if err != nil {
 		t.Fatalf("loadConversation: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestLoadConversationReadsTheWholeFile(t *testing.T) {
 func TestLoadConversationWithoutTranscript(t *testing.T) {
 	t.Parallel()
 
-	got, err := loadConversation("")
+	got, err := loadConversation("", 0)
 	if err != nil || got != nil {
 		t.Fatalf("got %+v, %v, want nothing", got, err)
 	}
