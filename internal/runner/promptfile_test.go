@@ -1,17 +1,20 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/tak848/ccgate/internal/config"
+	"github.com/tak848/ccgate/internal/llm"
 )
 
-func promptFiles(t *testing.T, logPath string) []string {
+func listFiles(t *testing.T, dir string) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(filepath.Dir(logPath), promptDirName, "*"))
+	files, err := filepath.Glob(filepath.Join(dir, "*"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,16 +23,16 @@ func promptFiles(t *testing.T, logPath string) []string {
 
 func TestSaveSystemPromptKeepsOneFilePerPrompt(t *testing.T) {
 	t.Parallel()
-	cfg := config.Config{LogPath: filepath.Join(t.TempDir(), "ccgate.log")}
+	dir := filepath.Join(t.TempDir(), promptDirName)
 
-	first := saveSystemPrompt(cfg, "rules A")
-	again := saveSystemPrompt(cfg, "rules A")
-	other := saveSystemPrompt(cfg, "rules B")
+	first := saveSystemPrompt(dir, "rules A")
+	again := saveSystemPrompt(dir, "rules A")
+	other := saveSystemPrompt(dir, "rules B")
 
 	if first != again || first == other {
 		t.Errorf("paths = %q, %q, %q; want the first two equal and the third different", first, again, other)
 	}
-	if files := promptFiles(t, cfg.LogPath); len(files) != 2 {
+	if files := listFiles(t, dir); len(files) != 2 {
 		t.Errorf("files = %v, want 2", files)
 	}
 	for path, want := range map[string]string{first: "rules A", other: "rules B"} {
@@ -45,32 +48,61 @@ func TestSaveSystemPromptKeepsOneFilePerPrompt(t *testing.T) {
 
 func TestSaveSystemPromptConcurrent(t *testing.T) {
 	t.Parallel()
-	cfg := config.Config{LogPath: filepath.Join(t.TempDir(), "ccgate.log")}
+	const hooks = 20
+	dir := filepath.Join(t.TempDir(), promptDirName)
 
+	paths := make([]string, hooks)
 	var wg sync.WaitGroup
-	for range 20 {
-		wg.Go(func() {
-			path := saveSystemPrompt(cfg, "same rules")
-			if got, err := os.ReadFile(path); err != nil || string(got) != "same rules" {
-				t.Errorf("read %q = %q, %v", path, got, err)
-			}
-		})
+	for i := range hooks {
+		wg.Go(func() { paths[i] = saveSystemPrompt(dir, "same rules") })
 	}
 	wg.Wait()
-	if files := promptFiles(t, cfg.LogPath); len(files) != 1 {
+
+	for _, path := range paths {
+		if got, err := os.ReadFile(path); err != nil || string(got) != "same rules" {
+			t.Errorf("read %q = %q, %v", path, got, err)
+		}
+	}
+	if files := listFiles(t, dir); len(files) != 1 {
 		t.Errorf("files = %v, want only the prompt and no temporary files", files)
 	}
 }
 
-func TestSaveSystemPromptLogDisabled(t *testing.T) {
+func TestRunSavesSystemPromptNextToLog(t *testing.T) {
 	t.Parallel()
-	disabled := true
-	cfg := config.Config{LogPath: filepath.Join(t.TempDir(), "ccgate.log"), LogDisabled: &disabled}
+	tests := map[string]struct {
+		logDisabled string
+		wantFiles   int
+	}{
+		"log enabled":  {logDisabled: "false", wantFiles: 1},
+		"log disabled": {logDisabled: "true", wantFiles: 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			opts := config.LoadOptions{
+				EmbedDefaults:      `{provider: {name: 'anthropic', model: 'test', auth: {type: 'profile'}}, log_disabled: ` + tt.logDisabled + `}`,
+				DefaultLogPath:     filepath.Join(dir, "ccgate.log"),
+				DefaultMetricsPath: filepath.Join(dir, "metrics.jsonl"),
+			}
+			factory := WithProviderFactory(func(string, config.ProviderConfig, string, string) llm.Provider { return allowProvider{} })
+			for range 2 {
+				var out strings.Builder
+				if code := Run(strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"ls"}}`), &out, opts, factory); code != 0 {
+					t.Fatalf("Run() = %d", code)
+				}
+			}
+			if files := listFiles(t, filepath.Join(dir, promptDirName)); len(files) != tt.wantFiles {
+				t.Errorf("prompt files = %v, want %d", files, tt.wantFiles)
+			}
+		})
+	}
+}
 
-	if path := saveSystemPrompt(cfg, "rules"); path != "" {
-		t.Errorf("path = %q, want none", path)
-	}
-	if files := promptFiles(t, cfg.LogPath); len(files) != 0 {
-		t.Errorf("files = %v, want none", files)
-	}
+// allowProvider allows every request.
+type allowProvider struct{}
+
+func (allowProvider) Decide(context.Context, llm.Prompt) (llm.Result, error) {
+	return llm.Result{Output: llm.Output{Behavior: llm.BehaviorAllow, Reason: "stub"}}, nil
 }

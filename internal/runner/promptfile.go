@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-
-	"github.com/tak848/ccgate/internal/config"
 )
 
 const (
@@ -24,16 +22,15 @@ const (
 	promptHashLen = 16
 )
 
-// saveSystemPrompt writes the system prompt to a file named after its
+// saveSystemPrompt writes the system prompt to a file in dir named after its
 // content, unless that file exists, and returns the path for the log. The
 // prompt is long and rarely changes, so writing it to the log on every
 // request would fill the log with copies.
-func saveSystemPrompt(cfg config.Config, system string) string {
-	if cfg.IsLogDisabled() {
+func saveSystemPrompt(dir, system string) string {
+	if dir == "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(system))
-	dir := filepath.Join(filepath.Dir(cfg.ResolveLogPath()), promptDirName)
 	path := filepath.Join(dir, hex.EncodeToString(sum[:])[:promptHashLen]+".txt")
 	if err := writeFileOnce(path, system); err != nil {
 		// The log is best effort and must not stop the decision.
@@ -65,8 +62,14 @@ func writeFileOnce(path, content string) error {
 	if err == nil {
 		err = os.Rename(tmp.Name(), path)
 	}
-	if err != nil {
-		return errors.Join(fmt.Errorf("write %s: %w", path, err), os.Remove(tmp.Name()))
+	if err == nil {
+		return nil
 	}
-	return nil
+	removeErr := os.Remove(tmp.Name())
+	// Windows refuses to replace a file that another hook is renaming or
+	// reading. That hook has saved the same content.
+	if _, statErr := os.Stat(path); statErr == nil {
+		return removeErr
+	}
+	return errors.Join(fmt.Errorf("write %s: %w", path, err), removeErr)
 }

@@ -189,6 +189,9 @@ type runtimeOptions struct {
 	hasRecentTranscript   bool
 	loadStaticPermissions func(cwd string) any
 	loadRecentTranscript  func(transcriptPath string) any
+	// promptDir is where system prompts are saved for the log. Run sets it.
+	// Empty means that they are not saved.
+	promptDir string
 	// providerFactory is a test-only injection point for swapping
 	// the live LLM client. Production code leaves it nil and falls
 	// back to newProviderClient. Wired through runtimeOptions
@@ -320,6 +323,9 @@ func Run(stdin io.Reader, stdout io.Writer, opts config.LoadOptions, runOpts ...
 	logger, cleanup := initLogger(cfg.ResolveLogPath(), cfg.IsLogDisabled(), cfg.GetLogMaxSize())
 	defer cleanup()
 	slog.SetDefault(logger)
+	if !cfg.IsLogDisabled() {
+		ro.promptDir = filepath.Join(filepath.Dir(cfg.ResolveLogPath()), promptDirName)
+	}
 
 	slog.Info("hook invoked",
 		"tool", input.ToolName,
@@ -462,7 +468,7 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 		"provider", cfg.Provider.Name,
 		"model", p.Model,
 		"timeout_ms", p.TimeoutMS,
-		"system_prompt_file", saveSystemPrompt(cfg, p.System),
+		"system_prompt_file", saveSystemPrompt(ro.promptDir, p.System),
 		"user_message", redactedUserMessage(p.User),
 	)
 
