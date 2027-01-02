@@ -18,7 +18,7 @@ func (s stubProvider) Decide(context.Context, llm.Prompt) (llm.Result, error) {
 }
 
 func TestDecideAppliesStrategyOnlyToFallthrough(t *testing.T) {
-	t.Setenv("CCGATE_OPENAI_API_KEY", "sk-fake")
+	t.Parallel()
 
 	tests := map[string]struct {
 		behavior     string
@@ -49,8 +49,14 @@ func TestDecideAppliesStrategyOnlyToFallthrough(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			cfg := config.Config{
-				Provider:            config.ProviderConfig{Name: "openai", Model: "test"},
+				// The profile auth type needs no key from the environment.
+				Provider: config.ProviderConfig{
+					Name:  "anthropic",
+					Model: "test",
+					Auth:  &config.AuthConfig{Type: config.AuthTypeProfile},
+				},
 				FallthroughStrategy: &tt.strategy,
 			}
 			ro := runtimeOptions{providerFactory: func(string, config.ProviderConfig, string, string) llm.Provider {
