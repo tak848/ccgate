@@ -133,10 +133,10 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
 | `auto-allowed`    | `llm_unsure.auto_allowed`    | `fallthrough_strategy=allow` で許可した                                                  |
 | `auto-denied`     | `llm_unsure.auto_denied`     | `fallthrough_strategy=deny` で拒否した                                                   |
 | `passed upstream` | `llm_unsure.passed_upstream` | AI ツール側に任せた。通常は permission prompt が出る                                     |
-| `Not judged`      | `not_judged`                 | credential が無いなどで判定していない。`not_judged_by_kind` に `ft_kind` ごとの件数が入る |
+| `Not judged`      | `not_judged`                 | credential が無いなどの理由で判定していない。`not_judged_by_kind` に `ft_kind` ごとの件数が入る |
 | `Errors`          | `errors`                     | エラーで終わった                                                                         |
 
-LLM が判断できなかった回数は `LLM was unsure` を見ます。`Fall` 列には、`fallthrough_strategy` が決めた分が含まれません。上位の fallthrough コマンドでは、その分に `[N auto-allowed]` が付きます (JSON では `forced_allow` / `forced_deny`)。
+LLM が判断できなかった回数は `LLM was unsure` で確認します。`Fall` 列には、`fallthrough_strategy` が決めた分が含まれません。上位の fallthrough コマンドではその分に `[N auto-allowed]` が付きます (JSON では `forced_allow` / `forced_deny`)。
 
 `possibly_incomplete` は、ローテーションで期間内のエントリが消えた可能性があるときに `true` になります。
 
