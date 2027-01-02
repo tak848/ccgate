@@ -1111,12 +1111,12 @@ func buildMetricsEntry(
 		entry.OutputTokens = usage.OutputTokens
 	}
 
-	entry.ToolInput = metrics.CapToolInput(metrics.ToolInputFields{
+	entry.ToolInput = metrics.NewToolInput(in.ToolName, metrics.ToolInputFields{
 		Command:  in.ToolInput.Command,
 		FilePath: in.ToolInput.FilePath,
 		Path:     in.ToolInput.Path,
 		Pattern:  in.ToolInput.Pattern,
-	})
+	}, in.ToolInputRaw)
 	return entry
 }
 

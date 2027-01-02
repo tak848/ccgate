@@ -162,6 +162,8 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
 }
 ```
 
+`tool_input` には `command` / `file_path` / `path` / `pattern` が入ります。MCP ツールと、これらのフィールドが無いツールでは、`arguments` に全引数を 1 行の JSON で記録します。200 文字を超える文字列は短くし、引数名に `password` / `token` / `secret` などの語を含む文字列は `[REDACTED]` に置き換えます。それ以外の引数に入った秘密情報はそのまま記録されるので、何も記録したくない場合は `metrics_disabled: true` を設定します。
+
 `ft_kind` は LLM (またはランタイム) が fallthrough を返したときに埋まり、どの fallback path が発火したかを示します (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`)。`forced=true` は `fallthrough_strategy` が LLM `fallthrough` を `decision` に promote したことを意味します。
 
 `credential_source` は `ft_kind=credential_unavailable` のときだけ埋まります。credential 解決のどの段階で起きた / 失敗したかを示し、 `exec` / `file` / `cache` / `lock` (keystore 経由の `auth.type=exec` / `auth.type=file`)、 `profile` (Anthropic 専用 `auth.type=profile`、解決は anthropic-sdk-go に委譲し keystore は通らない)、 `aws` (`auth.type=bedrock`、解決は AWS SDK に委譲) を取ります。値の集合は open で、この field を parse する側は固定 enum で validation せず、未知の短い文字列を許容してください。
