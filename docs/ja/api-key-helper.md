@@ -54,7 +54,7 @@ provider に渡す credential が静的な環境変数では追いつかない�
 | `auth.shell` | `"bash"` / `"powershell"` | `"bash"` | (`exec` 専用) `auth.command` を実行するシェル。`powershell` は `pwsh` を優先解決、無ければ `powershell` に fallback |
 | `auth.path` | string | `$XDG_STATE_HOME/ccgate/<target>/auth_key.json` | (`file` 専用) 認証情報ファイルのパス。省略でデフォルトを使用 |
 | `auth.profile` | string | `""` | (`profile` / `bedrock` 専用) `profile` では Anthropic profile 名 (`ant auth login --profile <name>` が `<config_dir>/credentials/<name>.json` に書く値)。空 / 省略時は SDK が `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"` を解決。`bedrock` では AWS の profile 名、[Amazon Bedrock](#amazon-bedrock-anthropic-と-openai) を参照 |
-| `auth.region` | string | `""` | (`bedrock` 専用) AWS の region。省略時は `AWS_REGION` または共有の AWS 設定を使用 |
+| `auth.region` | string | `""` | (`bedrock` 専用) AWS の region。省略時は `AWS_REGION`、次に AWS の profile の region を使用 |
 | `auth.refresh_margin_ms` | int (ms) | `60000` | `expires_at` の何 ms 前で期限切れ扱いにするか。`0` で無効。(`exec` / `file` 専用 — `profile` と `bedrock` は SDK が refresh を担当するので指定不可) |
 | `auth.timeout_ms` | int (ms) | `30000` | Resolve 1 回の上限。`> 0`。(`exec` / `file` 専用) |
 | `auth.cache_key` | string | `""` | (`exec` 専用) cache fingerprint に加える salt。[アカウント分離](#アカウント分離) 参照 |
@@ -150,7 +150,7 @@ ant auth login --profile ccgate         # ブラウザが開き ~/.config/anthro
 
 **credential** は `auth.profile` に書いた AWS の profile から取得します。`AWS_PROFILE` や、環境変数にある credential より優先されます (hook は、自分を起動したツールの環境変数を引き継ぎます)。省略すると [AWS SDK の credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) に従い、環境変数、`AWS_PROFILE`、web identity、コンテナやインスタンスの role を使います。IAM Identity Center を使う profile の場合は、事前に `aws sso login --profile <name>` を実行してください。`AWS_BEARER_TOKEN_BEDROCK` は AWS の identity の代わりに使われてしまうため、解除してください。`provider.timeout_ms` は、リクエストに加えて credential の取得にも適用されます。
 
-**接続先** は region から決まります。VPC endpoint など別の接続先を使う場合は `provider.base_url` を設定し、`openai` では `/openai/v1` まで含めてください。`ANTHROPIC_BEDROCK_BASE_URL` のような接続先の環境変数は無視します。
+**接続先** は region から決まります。VPC endpoint など別の接続先を使う場合は `provider.base_url` を設定し、`openai` では `/openai/v1` まで含めてください。localhost 以外では `https` が必須です。`ANTHROPIC_BEDROCK_BASE_URL` のような接続先の環境変数は無視します。
 
 > [!NOTE]
 > ccgate は hook 起動のたびに AWS の credential を取得し、キャッシュしません。`credential_process` も毎回実行されるので、結果を自分でキャッシュし、ブラウザを開かないものを使ってください。

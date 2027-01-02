@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/tak848/ccgate/internal/llm/bedrock"
@@ -35,8 +37,13 @@ func (c Config) Validate() error {
 	// type=bedrock needs a protocol that Bedrock Runtime speaks, which
 	// provider.name selects. An unknown name is left to the runner, which
 	// falls through instead of failing.
-	if c.Provider.Auth != nil && c.Provider.Auth.Type == AuthTypeBedrock && strings.EqualFold(strings.TrimSpace(c.Provider.Name), "gemini") {
-		errs = append(errs, fmt.Errorf(`provider.auth.type=%q is only supported when provider.name is "anthropic" or "openai"`, AuthTypeBedrock))
+	if c.Provider.Auth != nil && c.Provider.Auth.Type == AuthTypeBedrock {
+		if strings.EqualFold(strings.TrimSpace(c.Provider.Name), "gemini") {
+			errs = append(errs, fmt.Errorf(`provider.auth.type=%q is only supported when provider.name is "anthropic" or "openai"`, AuthTypeBedrock))
+		}
+		if err := validateBedrockBaseURL(strings.TrimSpace(c.Provider.BaseURL)); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if c.LogMaxSize != nil && *c.LogMaxSize < 0 {
 		errs = append(errs, fmt.Errorf("log_max_size must not be negative, got %d", *c.LogMaxSize))
@@ -100,6 +107,31 @@ func validateAuth(a *AuthConfig) error {
 		return fmt.Errorf("provider.auth.type %q is not supported (allowed: %q, %q, %q, %q)",
 			a.Type, AuthTypeExec, AuthTypeFile, AuthTypeProfile, AuthTypeBedrock)
 	}
+}
+
+// validateBedrockBaseURL requires https outside the local machine: the
+// request carries an AWS session token, and the response decides whether
+// a tool call is allowed.
+func validateBedrockBaseURL(baseURL string) error {
+	if baseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return fmt.Errorf("provider.base_url: %w", err)
+	}
+	if u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && isLoopback(u.Hostname())) {
+		return nil
+	}
+	return fmt.Errorf("provider.base_url must start with https:// when provider.auth.type=%q, unless it is on localhost", AuthTypeBedrock)
+}
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // validateAuthBedrock rejects the fields of the other types. The AWS SDK

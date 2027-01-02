@@ -54,7 +54,7 @@ The shell that runs an `exec` helper is selected per-config via `auth.shell` (de
 | `auth.shell` | `"bash"` / `"powershell"` | `"bash"` | (`exec` only) Shell used to run `auth.command`. `powershell` tries `pwsh` first, falls back to `powershell`. |
 | `auth.path` | string | `$XDG_STATE_HOME/ccgate/<target>/auth_key.json` | (`file` only) Credential file path. Omit to use the default. |
 | `auth.profile` | string | `""` | (`profile` / `bedrock` only) For `profile`, the Anthropic profile name (the value `ant auth login --profile <name>` writes to `<config_dir>/credentials/<name>.json`). Empty/omitted lets the SDK resolve `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"`. For `bedrock`, the AWS profile name; see [Amazon Bedrock](#amazon-bedrock-anthropic-and-openai). |
-| `auth.region` | string | `""` | (`bedrock` only) AWS region. Omit to use `AWS_REGION` or the shared AWS configuration. |
+| `auth.region` | string | `""` | (`bedrock` only) AWS region. Omit to use `AWS_REGION`, then the region of the AWS profile. |
 | `auth.refresh_margin_ms` | int (ms) | `60000` | Treat credentials as expired this many ms before `expires_at`. `0` disables. (`exec` / `file` only — `profile` and `bedrock` delegate refresh to the SDK.) |
 | `auth.timeout_ms` | int (ms) | `30000` | Hard cap on one Resolve call. `> 0`. (`exec` / `file` only.) |
 | `auth.cache_key` | string | `""` | (`exec` only) Salt added to the cache fingerprint. See [Account isolation](#account-isolation). |
@@ -150,7 +150,7 @@ The model must support [structured outputs](https://docs.aws.amazon.com/bedrock/
 
 **Credentials** come from the AWS profile in `auth.profile`. It takes precedence over `AWS_PROFILE` and over credentials in the environment, which the hook inherits from the tool that runs it. Without it, the [AWS SDK credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) applies: environment credentials, `AWS_PROFILE`, web identity, and container or instance roles. For a profile that uses IAM Identity Center, run `aws sso login --profile <name>` beforehand. Unset `AWS_BEARER_TOKEN_BEDROCK`, which would replace the AWS identity. `provider.timeout_ms` covers credential resolution as well as the request.
 
-**Endpoint**: ccgate derives it from the region. Set `provider.base_url` to use another one, such as a VPC endpoint, and include `/openai/v1` for `openai`. Endpoint environment variables such as `ANTHROPIC_BEDROCK_BASE_URL` are ignored.
+**Endpoint**: ccgate derives it from the region. Set `provider.base_url` to use another one, such as a VPC endpoint, and include `/openai/v1` for `openai`. It must use `https`, except on localhost. Endpoint environment variables such as `ANTHROPIC_BEDROCK_BASE_URL` are ignored.
 
 > [!NOTE]
 > ccgate resolves AWS credentials on every hook invocation and does not cache them. A `credential_process` runs each time, so use one that caches its result and does not open a browser.

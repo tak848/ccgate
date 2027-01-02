@@ -247,6 +247,35 @@ func TestAuthCrossFieldProvider(t *testing.T) {
 	}
 }
 
+func TestValidateBedrockBaseURL(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		baseURL string
+		wantErr bool
+	}{
+		"omitted":                {baseURL: ""},
+		"https":                  {baseURL: "https://vpce-123.bedrock-runtime.us-east-1.vpce.amazonaws.com"},
+		"http on localhost":      {baseURL: "http://localhost:4000"},
+		"http on IPv4 loopback":  {baseURL: "http://127.0.0.1:4000/openai/v1"},
+		"http on IPv6 loopback":  {baseURL: "http://[::1]:4000"},
+		"http elsewhere":         {baseURL: "http://gateway.example", wantErr: true},
+		"http on a lookalike":    {baseURL: "http://localhost.example", wantErr: true},
+		"no scheme":              {baseURL: "gateway.example", wantErr: true},
+		"unparseable":            {baseURL: "https://%zz.example", wantErr: true},
+		"https without the host": {baseURL: "https://", wantErr: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{Provider: ProviderConfig{Name: "anthropic", Model: "m", BaseURL: tc.baseURL, Auth: &AuthConfig{Type: AuthTypeBedrock}}}
+			if err := cfg.Validate(); (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() = %v, want error = %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestAuthDurationDefaults(t *testing.T) {
 	t.Parallel()
 

@@ -228,6 +228,28 @@ func TestBedrockRoute(t *testing.T) {
 	}
 }
 
+// The SDKs read these variables, and the Anthropic one fails on a value
+// that it cannot parse.
+func TestBedrockIgnoresMalformedEndpointVariables(t *testing.T) {
+	for provider, model := range map[string]string{"anthropic": testClaudeModel, "openai": testGPTModel} {
+		t.Run(provider, func(t *testing.T) {
+			isolateAWS(t)
+			setAWSKeys(t)
+			t.Setenv("ANTHROPIC_BEDROCK_BASE_URL", "https://%zz.invalid")
+			t.Setenv("AWS_BEDROCK_BASE_URL", "https://%zz.invalid")
+			var host string
+			setBedrockTransport(t, func(r *http.Request) (*http.Response, error) {
+				host = r.URL.Host
+				return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+			})
+			_, _, _, _, _, _, err := decide(t.Context(), bedrockConfig(provider, model, ""), HookInput{ToolName: "Read", Cwd: t.TempDir()}, runtimeOptions{targetName: "test"})
+			if want := "bedrock-runtime.us-east-1.amazonaws.com"; err != nil || host != want {
+				t.Fatalf("host=%q err=%v, want a request to %s", host, err, want)
+			}
+		})
+	}
+}
+
 func TestBedrockErrorReason(t *testing.T) {
 	const (
 		message = "The provided model identifier is invalid."

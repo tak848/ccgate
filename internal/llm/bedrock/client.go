@@ -90,6 +90,13 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		}
 		return openai.DecideWith(ctx, client, p, c.ReasoningEffort)
 	}
+	// WithConfig parses this variable before a later option can replace
+	// the endpoint, so a malformed value would fail the request. Nothing
+	// else in the process reads it, and ccgate exits after one decision.
+	const sdkEndpointEnv = "ANTHROPIC_BEDROCK_BASE_URL"
+	if err := os.Unsetenv(sdkEndpointEnv); err != nil {
+		return llm.Result{}, fmt.Errorf("unset %s: %w", sdkEndpointEnv, err)
+	}
 	return anthropic.DecideOnBedrock(ctx, p, c.ReasoningEffort,
 		anthropicoption.WithHTTPClient(httpClient),
 		// The SDK copies this header into anthropic_version before signing.
