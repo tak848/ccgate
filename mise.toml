@@ -54,3 +54,7 @@ run = "rm -rf bin/ coverage.out"
 [tasks.schema]
 description = "Regenerate schemas/{claude,codex,devin}.schema.json from internal/config.Config"
 run = "go run ./scripts/genschema"
+
+[tasks.eval]
+description = "Measure the decisions against scripts/eval/cases with a real LLM (billed)"
+run = "go run ./scripts/eval"

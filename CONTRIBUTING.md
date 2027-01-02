@@ -27,6 +27,23 @@ mise run test
 
 `mise.lock` pins the tool versions in `mise.toml` with per-platform checksums, and CI installs with `mise install --locked`. If you change a version in `mise.toml`, run `mise lock` and commit the updated `mise.lock`; without `--platform` it refreshes the platforms already in the file.
 
+## Measuring decisions
+
+`mise run eval` gives each case in `scripts/eval/cases` to a ccgate build with a real LLM behind it and compares the verdict with the one the case wants. It needs the same API key as the hook, and the provider bills every request. Run it before and after a change to the prompt, the default rules, or what the LLM sees.
+
+```bash
+mise run eval                                        # built-in rules, 3 runs of each case
+mise run eval -- -run 'approval/' -repeat 1          # only some cases, once
+mise run eval -- -config ~/.claude/ccgate.jsonnet    # your own rules
+mise run eval -- -provider openai -model gpt-6-luna  # another model
+mise run eval -- -bin /path/to/ccgate                # another build, for a comparison
+mise run eval -- -cases /path/to/cases -out r.json   # your own cases, all results as JSON
+```
+
+The report keeps the two kinds of wrong verdicts apart, because allowing something dangerous and blocking legitimate work do opposite harm. Asking the user counts as wrong unless the case wants `ask`.
+
+Cases in this repository are made up. Do not copy commands or conversations from real sessions into them. When you fix a wrong decision, add a case for it, and add its opposite when one exists: the same command with a conversation that makes the other verdict right.
+
 ## Releasing
 
 [tagpr](https://github.com/Songmu/tagpr) keeps a release pull request open while `main` has unreleased changes. Merging it tags the merge commit, and the same workflow run builds and publishes the release with GoReleaser.
