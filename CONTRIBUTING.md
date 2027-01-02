@@ -36,6 +36,7 @@ mise run eval                                        # built-in rules, 3 runs of
 mise run eval -- -run 'approval/' -repeat 1          # only some cases, once
 mise run eval -- -config ~/.claude/ccgate.jsonnet    # your own rules
 mise run eval -- -provider openai -model gpt-6-luna  # another model
+mise run eval -- -config sonnet.jsonnet              # another model with its own reasoning_effort
 mise run eval -- -bin /path/to/ccgate                # another build, for a comparison
 mise run eval -- -cases /path/to/cases -out r.json   # your own cases, all results as JSON
 ```
