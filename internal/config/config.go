@@ -485,6 +485,9 @@ const (
 type LoadResult struct {
 	Config Config
 	Source ConfigSource
+	// Files are the config files that Load reads, or would read if they
+	// existed, and the files they import.
+	Files []string
 }
 
 // LoadOptions describes target-specific config search paths, the
@@ -613,7 +616,33 @@ func Load(opts LoadOptions, cwd string) (LoadResult, error) {
 		return LoadResult{Config: cfg}, fmt.Errorf("config validation: %w", err)
 	}
 
-	return LoadResult{Config: cfg, Source: source}, nil
+	return LoadResult{Config: cfg, Source: source, Files: configFiles(opts, cwd)}, nil
+}
+
+// configFiles returns every path Load looks at, whether or not the file
+// exists or is skipped, and the files that the existing ones import.
+func configFiles(opts LoadOptions, cwd string) []string {
+	files := append([]string{opts.GlobalConfigPath}, projectLocalConfigPaths(cwd, opts.ProjectLocalRelativePaths)...)
+	if mainRoot := gitutil.MainWorktreeRoot(cwd); mainRoot != "" {
+		for _, rel := range opts.ProjectLocalRelativePaths {
+			files = append(files, filepath.Join(mainRoot, rel))
+		}
+	}
+	var existing []string
+	for _, file := range files {
+		if _, err := os.Stat(file); err == nil {
+			existing = append(existing, file)
+		}
+	}
+	if len(existing) == 0 {
+		return files
+	}
+	imports, err := newJsonnetVM().FindDependencies("", existing)
+	if err != nil {
+		slog.Warn("cannot list the files that the config imports", "error", err)
+		return files
+	}
+	return append(files, imports...)
 }
 
 func projectLocalConfigPaths(cwd string, relativePaths []string) []string {

@@ -65,7 +65,20 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 	return runner.Run(stdin, stdout, opts,
 		runner.WithTargetName("Codex CLI"),
 		runner.WithCacheTarget("codex"),
+		runner.WithHookFiles(hookFiles),
 	)
+}
+
+// hookFiles lists the files Codex reads hooks from.
+func hookFiles(projectRoot string) []string {
+	files := []string{
+		filepath.Join(projectRoot, ".codex", "hooks.json"),
+		filepath.Join(projectRoot, ".codex", "config.toml"),
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".codex", "hooks.json"), filepath.Join(home, ".codex", "config.toml"))
+	}
+	return files
 }
 
 // InitOptions describes how `ccgate codex init` should output the

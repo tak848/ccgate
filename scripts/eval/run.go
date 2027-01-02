@@ -115,8 +115,7 @@ func verdictOf(e metrics.Entry) (string, error) {
 		return verdictAllow, nil
 	case e.Decision == "deny":
 		return verdictDeny, nil
-	case e.FallthroughKind == "":
-		// ccgate passed the request on without asking the LLM.
+	case e.FallthroughKind == llm.FallthroughKindProtectedFile:
 		return verdictAsk, nil
 	default:
 		return "", fmt.Errorf("the LLM did not judge the request: %s %s", e.FallthroughKind, e.Reason)
