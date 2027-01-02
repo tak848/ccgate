@@ -109,13 +109,23 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 		fmt.Fprintf(os.Stderr, "ccgate devin: %v\n", err)
 		return 1
 	}
-	return runner.Run(stdin, stdout, opts,
-		runner.WithTargetName("Devin"),
-		runner.WithCacheTarget("devin"),
-		runner.WithCwdEnv("DEVIN_PROJECT_DIR"),
-		runner.WithOutputEncoder(encodeOutput),
-		runner.WithHookFiles(hookFiles),
-	)
+	return runner.Run(stdin, stdout, opts, Target().Options...)
+}
+
+// Target describes Devin to the commands that are not the hook.
+func Target() runner.Target {
+	return runner.Target{
+		Name:        "devin",
+		ShellTool:   "exec",
+		LoadOptions: LoadOptions,
+		Options: []runner.Option{
+			runner.WithTargetName("Devin"),
+			runner.WithCacheTarget("devin"),
+			runner.WithCwdEnv("DEVIN_PROJECT_DIR"),
+			runner.WithOutputEncoder(encodeOutput),
+			runner.WithHookFiles(hookFiles),
+		},
+	}
 }
 
 // hookFiles lists the files Devin reads hooks from, which include the

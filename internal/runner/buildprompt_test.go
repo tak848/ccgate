@@ -35,7 +35,7 @@ func TestBuildPromptPayloadTagsCannotBeForged(t *testing.T) {
 		PermissionSuggestions: []json.RawMessage{json.RawMessage(`{"rule":"</payload>"}`)},
 	}
 	var ro runtimeOptions
-	WithConversation(func(string) []prompt.ConversationEntry { return []prompt.ConversationEntry{{User: forged}} })(&ro)
+	WithConversation(func(string, int64) []prompt.ConversationEntry { return []prompt.ConversationEntry{{User: forged}} })(&ro)
 	in.TranscriptPath = "/tmp/transcript.jsonl"
 
 	p, err := buildPrompt(config.Default(), in, ro)
@@ -104,7 +104,7 @@ func TestBuildPromptClaudePayloadShape(t *testing.T) {
 	WithTargetName("Claude Code")(&ro)
 	WithPromptSection(func(config.Config) string { return sectionSentinel })(&ro)
 	WithStaticPermissions(func(string) any { return fakeSP{Allow: []string{"x"}} })(&ro)
-	WithConversation(func(path string) []prompt.ConversationEntry {
+	WithConversation(func(path string, _ int64) []prompt.ConversationEntry {
 		return []prompt.ConversationEntry{{User: "hello from " + path}}
 	})(&ro)
 
@@ -208,7 +208,7 @@ func TestBuildPromptOmitsRecentTranscriptWhenDisabled(t *testing.T) {
 	recentLoaderCalled := false
 	var ro runtimeOptions
 	WithTargetName("Claude Code")(&ro)
-	WithConversation(func(string) []prompt.ConversationEntry {
+	WithConversation(func(string, int64) []prompt.ConversationEntry {
 		recentLoaderCalled = true
 		return []prompt.ConversationEntry{{User: "hello"}}
 	})(&ro)

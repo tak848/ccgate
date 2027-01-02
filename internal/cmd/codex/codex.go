@@ -62,11 +62,21 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 		fmt.Fprintf(os.Stderr, "ccgate codex: %v\n", err)
 		return 1
 	}
-	return runner.Run(stdin, stdout, opts,
-		runner.WithTargetName("Codex CLI"),
-		runner.WithCacheTarget("codex"),
-		runner.WithHookFiles(hookFiles),
-	)
+	return runner.Run(stdin, stdout, opts, Target().Options...)
+}
+
+// Target describes Codex CLI to the commands that are not the hook.
+func Target() runner.Target {
+	return runner.Target{
+		Name:        "codex",
+		ShellTool:   "Bash",
+		LoadOptions: LoadOptions,
+		Options: []runner.Option{
+			runner.WithTargetName("Codex CLI"),
+			runner.WithCacheTarget("codex"),
+			runner.WithHookFiles(hookFiles),
+		},
+	}
 }
 
 // hookFiles lists the files Codex reads hooks from.

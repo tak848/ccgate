@@ -305,6 +305,7 @@ Column meanings, the JSON entry schema, and the credential-failure aggregation a
 - [docs/providers.md](docs/providers.md) — Provider switching, API keys, base_url, compatible proxies
 - [docs/rule-tuning.md](docs/rule-tuning.md) — Rule tuning entry point (defaults inspection, append vs replace, three example patterns, iteration workflow)
 - [docs/configuration.md](docs/configuration.md) — Config layering, full field reference, fallthrough_strategy details, metrics output
+- [docs/debugging.md](docs/debugging.md) — Finding out why a request was denied, and trying other rules on it
 - [docs/api-key-helper.md](docs/api-key-helper.md) — `provider.auth` reference (helper contract, caching, 401/403 behaviour, recovery checklist)
 - [docs/claude-code.md](docs/claude-code.md) — Claude Code-specific HookInput
 - [docs/codex-cli.md](docs/codex-cli.md) — Codex CLI-specific HookInput
@@ -318,12 +319,21 @@ ccgate                                       Read HookInput JSON from stdin (Cla
 ccgate claude                                Same as bare ccgate, explicit form (recommended for new users).
 ccgate claude init [-p] [-o FILE] [-f]       Output the embedded Claude Code defaults.
 ccgate claude metrics [...]                  Show Claude Code usage metrics.
+ccgate claude log [ID] [...]                 Show the latest requests, or one in detail.
+ccgate claude check                          Check the setup. Sends one request to the LLM.
+ccgate claude --dry-run [--config FILE]      Judge the request on stdin without recording it.
 ccgate codex                                 Read HookInput JSON from stdin (Codex CLI hook).
 ccgate codex init [-p] [-o FILE] [-f]        Output the embedded Codex CLI defaults.
 ccgate codex metrics [...]                   Show Codex CLI usage metrics.
+ccgate codex log [ID] [...]                  Show the latest requests, or one in detail.
+ccgate codex check                           Check the setup. Sends one request to the LLM.
+ccgate codex --dry-run [--config FILE]       Judge the request on stdin without recording it.
 ccgate devin                                 Read HookInput JSON from stdin (Devin hook).
 ccgate devin init [-p] [-o FILE] [-f]        Output the embedded Devin defaults.
 ccgate devin metrics [...]                   Show Devin usage metrics.
+ccgate devin log [ID] [...]                  Show the latest requests, or one in detail.
+ccgate devin check                           Check the setup. Sends one request to the LLM.
+ccgate devin --dry-run [--config FILE]       Judge the request on stdin without recording it.
 ```
 
 Top-level `ccgate init` and `ccgate metrics` are not real subcommands — they print a one-line pointer to the per-target form and exit `2`.

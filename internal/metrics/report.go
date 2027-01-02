@@ -185,6 +185,11 @@ func buildReport(paths []string, opts ReportOptions) (FullReport, time.Time, err
 	return aggregate(entries, opts.Days, detailsTop), cutoff, nil
 }
 
+// ReadEntries returns the entries since cutoff, oldest first.
+func ReadEntries(path string, cutoff time.Time) ([]Entry, error) {
+	return readEntries([]string{path}, cutoff)
+}
+
 func readEntries(paths []string, cutoff time.Time) ([]Entry, error) {
 	var entries []Entry
 

@@ -95,6 +95,9 @@ type Result struct {
 type Decision struct {
 	Behavior string `json:"behavior"`
 	Message  string `json:"message,omitempty"`
+	// UserRequest quotes the user when the operation is allowed because the
+	// user asked for it.
+	UserRequest string `json:"-"`
 }
 
 // Provider abstracts a single LLM call. Implementations live under

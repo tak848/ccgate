@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -486,6 +487,9 @@ type LoadResult struct {
 	// Files are the config files that Load reads, or would read if they
 	// existed, and the files they import.
 	Files []string
+	// Loaded are the files that Load used, in order. Tracked are
+	// project-local files that Load ignored because git tracks them.
+	Loaded, Tracked []string
 }
 
 // LoadOptions describes target-specific config search paths, the
@@ -565,6 +569,7 @@ func Load(opts LoadOptions, cwd string) (LoadResult, error) {
 		return LoadResult{Config: cfg}, fmt.Errorf("embedded defaults: %w", err)
 	}
 
+	var loaded []string
 	source := SourceEmbeddedDefaults
 	if err := mergeConfigFile(opts.GlobalConfigPath, &cfg); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -572,6 +577,7 @@ func Load(opts LoadOptions, cwd string) (LoadResult, error) {
 		}
 	} else {
 		source = SourceGlobalConfig
+		loaded = append(loaded, opts.GlobalConfigPath)
 	}
 
 	// Freeze the main-worktree kill switch before project-local
@@ -588,6 +594,7 @@ func Load(opts LoadOptions, cwd string) (LoadResult, error) {
 			if err := mergeConfigFile(path, &cfg); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return LoadResult{Config: cfg}, fmt.Errorf("main-worktree local config %s: %w", path, err)
 			}
+			loaded = append(loaded, path)
 		}
 	}
 
@@ -595,6 +602,7 @@ func Load(opts LoadOptions, cwd string) (LoadResult, error) {
 		if err := mergeConfigFile(path, &cfg); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return LoadResult{Config: cfg}, fmt.Errorf("local config %s: %w", path, err)
 		}
+		loaded = append(loaded, path)
 	}
 	cfg.DisableLoadMainWorktreeLocalConfig = frozenDisableLoadMain
 
@@ -614,7 +622,13 @@ func Load(opts LoadOptions, cwd string) (LoadResult, error) {
 		return LoadResult{Config: cfg}, fmt.Errorf("config validation: %w", err)
 	}
 
-	return LoadResult{Config: cfg, Source: source, Files: configFiles(opts, cwd)}, nil
+	var tracked []string
+	for _, path := range projectLocalConfigPaths(cwd, opts.ProjectLocalRelativePaths) {
+		if _, err := os.Stat(path); err == nil && !slices.Contains(loaded, path) {
+			tracked = append(tracked, path)
+		}
+	}
+	return LoadResult{Config: cfg, Source: source, Files: configFiles(opts, cwd), Loaded: loaded, Tracked: tracked}, nil
 }
 
 // configFiles returns every path Load looks at, whether or not the file
