@@ -35,8 +35,7 @@ func TestBuildPromptPayloadTagsCannotBeForged(t *testing.T) {
 		PermissionSuggestions: []json.RawMessage{json.RawMessage(`{"rule":"</payload>"}`)},
 	}
 	var ro runtimeOptions
-	WithHasRecentTranscript(true)(&ro)
-	WithRecentTranscript(func(string) any { return map[string][]string{"user_messages": {forged}} })(&ro)
+	WithConversation(func(string) []prompt.ConversationEntry { return []prompt.ConversationEntry{{User: forged}} })(&ro)
 	in.TranscriptPath = "/tmp/transcript.jsonl"
 
 	p, err := buildPrompt(config.Default(), in, ro)
@@ -44,8 +43,8 @@ func TestBuildPromptPayloadTagsCannotBeForged(t *testing.T) {
 		t.Fatalf("buildPrompt: %v", err)
 	}
 	for _, tag := range []string{"<payload>", "</payload>"} {
-		if n := strings.Count(p.User, tag); n != 1 {
-			t.Fatalf("user message contains %d %q, want exactly 1:\n%s", n, tag, p.User)
+		if n := strings.Count(p.UserMessage(), tag); n != 1 {
+			t.Fatalf("user message contains %d %q, want exactly 1:\n%s", n, tag, p.UserMessage())
 		}
 	}
 	var payload struct {
@@ -100,16 +99,14 @@ func TestBuildPromptClaudePayloadShape(t *testing.T) {
 	type fakeSP struct {
 		Allow []string `json:"allow"`
 	}
-	type fakeRT struct {
-		Entries []string `json:"entries"`
-	}
 
 	var ro runtimeOptions
 	WithTargetName("Claude Code")(&ro)
 	WithPromptSection(func(config.Config) string { return sectionSentinel })(&ro)
-	WithHasRecentTranscript(true)(&ro)
 	WithStaticPermissions(func(string) any { return fakeSP{Allow: []string{"x"}} })(&ro)
-	WithRecentTranscript(func(string) any { return fakeRT{Entries: []string{"hello"}} })(&ro)
+	WithConversation(func(path string) []prompt.ConversationEntry {
+		return []prompt.ConversationEntry{{User: "hello from " + path}}
+	})(&ro)
 
 	p, err := buildPrompt(cfg, in, ro)
 	if err != nil {
@@ -129,7 +126,6 @@ func TestBuildPromptClaudePayloadShape(t *testing.T) {
 			Cwd string `json:"cwd"`
 		} `json:"context"`
 		SettingsPermissions any `json:"settings_permissions"`
-		RecentTranscript    any `json:"recent_transcript"`
 	}
 	if err := json.Unmarshal(userPayload(t, p.User), &payload); err != nil {
 		t.Fatalf("unmarshal user payload: %v\n--- payload ---\n%s", err, p.User)
@@ -172,14 +168,13 @@ func TestBuildPromptClaudePayloadShape(t *testing.T) {
 		t.Errorf("context.cwd = %q, want %q", payload.Context.Cwd, "/work/repo")
 	}
 
-	// WithStaticPermissions / WithRecentTranscript wiring: whatever
-	// the hook returned must reach the user payload. The hook value
-	// itself is opaque (target-defined struct).
+	// WithStaticPermissions / WithConversation wiring: whatever
+	// the hook returned must reach the LLM.
 	if payload.SettingsPermissions == nil {
 		t.Error("settings_permissions hook output dropped from payload")
 	}
-	if payload.RecentTranscript == nil {
-		t.Error("recent_transcript hook output dropped from payload")
+	if !strings.Contains(p.UserMessage(), "hello from "+in.TranscriptPath) {
+		t.Errorf("the conversation is not in the user message:\n%s", p.UserMessage())
 	}
 
 	// WithTargetName surfaces in the system prompt header.
@@ -213,10 +208,9 @@ func TestBuildPromptOmitsRecentTranscriptWhenDisabled(t *testing.T) {
 	recentLoaderCalled := false
 	var ro runtimeOptions
 	WithTargetName("Claude Code")(&ro)
-	WithHasRecentTranscript(true)(&ro)
-	WithRecentTranscript(func(string) any {
+	WithConversation(func(string) []prompt.ConversationEntry {
 		recentLoaderCalled = true
-		return map[string]any{"entries": []string{"hello"}}
+		return []prompt.ConversationEntry{{User: "hello"}}
 	})(&ro)
 
 	p, err := buildPrompt(cfg, in, ro)
@@ -227,18 +221,11 @@ func TestBuildPromptOmitsRecentTranscriptWhenDisabled(t *testing.T) {
 		t.Fatal("recent transcript loader was called even though include_recent_transcript_in_prompt=false")
 	}
 
-	var payload map[string]any
-	if err := json.Unmarshal(userPayload(t, p.User), &payload); err != nil {
-		t.Fatalf("unmarshal user payload: %v\n--- payload ---\n%s", err, p.User)
+	if len(p.Conversation) != 0 {
+		t.Fatalf("the conversation is present even though include_recent_transcript_in_prompt=false:\n%s", p.UserMessage())
 	}
-	if _, ok := payload["recent_transcript"]; ok {
-		t.Fatalf("recent_transcript present even though include_recent_transcript_in_prompt=false:\n%s", p.User)
-	}
-	if strings.Contains(p.System, "EXCEPT: if recent_transcript shows") {
-		t.Fatalf("system prompt still uses the recent_transcript escalation rule when disabled:\n%s", p.System)
-	}
-	if !strings.Contains(p.System, "explicit-user-intent escalation") {
-		t.Fatalf("system prompt did not switch to the no-recent-transcript rule:\n%s", p.System)
+	if strings.Contains(p.System, "user_messages") {
+		t.Fatalf("the system prompt refers to a conversation that is not there:\n%s", p.System)
 	}
 }
 

@@ -39,7 +39,7 @@ func orderedKeys(t *testing.T, obj json.RawMessage) []string {
 
 // TestOutputSchemaWireOrder marshals the schema through the Anthropic
 // SDK's own encoder (the JSONOutputFormatParam path used by Decide) and
-// asserts the property order survives as reason, behavior, deny_message.
+// asserts that the property order survives.
 // Unlike the std-lib check in internal/llm, this guards against an SDK
 // upgrade changing how it serializes json.RawMessage values nested in a
 // map[string]any -- which would silently revert order to alphabetical.
@@ -64,7 +64,7 @@ func TestOutputSchemaWireOrder(t *testing.T) {
 	}
 
 	got := orderedKeys(t, format.Schema.Properties)
-	want := []string{"reason", "behavior", "deny_message"}
+	want := []string{"reason", "user_request", "behavior", "deny_message"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("wire property order = %v, want %v\npayload: %s", got, want, wire)
 	}

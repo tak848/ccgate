@@ -9,7 +9,7 @@ import (
 
 // reflectOutputSchema reflects Output into a JSON schema. The schema's
 // Properties is an ordered map, so marshaling it preserves the struct
-// field order (reason, behavior, deny_message).
+// field order.
 func reflectOutputSchema() *jsonschema.Schema {
 	reflector := jsonschema.Reflector{
 		AllowAdditionalProperties: false,
@@ -19,7 +19,7 @@ func reflectOutputSchema() *jsonschema.Schema {
 }
 
 // OutputSchemaRaw returns the Output JSON schema as raw bytes with
-// property order preserved (reason, behavior, deny_message). Use it for
+// property order preserved. Use it for
 // SDK schema fields typed as `any` (e.g. OpenAI): passing a
 // json.RawMessage keeps the order intact on the wire because the SDK
 // emits json.Marshaler values verbatim.

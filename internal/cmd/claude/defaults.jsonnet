@@ -57,11 +57,11 @@
   // Default true.
 
   // include_recent_transcript_in_prompt: false,
-  // ccgate normally reads Claude Code's transcript_path and includes
-  // recent user messages / tool calls in the user payload sent to the
-  // LLM. Set this to false to omit that field and use prompt rules
-  // that do not escalate deny to fallthrough based on explicit user
-  // intent from recent_transcript. Default true.
+  // ccgate normally gives the LLM what you said in the session and which
+  // tools Claude called, read from Claude Code's transcript. An operation
+  // you asked for is allowed even when a deny rule matches. Set this to
+  // false to keep the conversation out and judge by the rules alone.
+  // Default true.
 
   allow: [
     'Read-Only Operations: Read, Glob, Grep, and other read-only tools that do not modify state.',

@@ -28,20 +28,23 @@ type ToolInputFields struct {
 // discriminator: "exec" lines up with auth.type=exec and "file"
 // with auth.type=file.
 type Entry struct {
-	Timestamp        time.Time       `json:"ts"`
-	SessionID        string          `json:"sid,omitempty"`
-	ToolName         string          `json:"tool"`
-	PermissionMode   string          `json:"perm_mode"`
-	Decision         string          `json:"decision"`
-	FallthroughKind  string          `json:"ft_kind,omitempty"`
-	Forced           bool            `json:"forced,omitempty"`
-	Reason           string          `json:"reason,omitempty"`
-	CredentialSource string          `json:"credential_source,omitempty"`
-	DenyMessage      string          `json:"deny_msg,omitempty"`
-	Model            string          `json:"model,omitempty"`
-	InputTokens      int64           `json:"in_tok,omitempty"`
-	OutputTokens     int64           `json:"out_tok,omitempty"`
-	ElapsedMS        int64           `json:"elapsed_ms"`
-	Error            string          `json:"error,omitempty"`
-	ToolInput        ToolInputFields `json:"tool_input,omitzero"`
+	Timestamp        time.Time `json:"ts"`
+	SessionID        string    `json:"sid,omitempty"`
+	ToolName         string    `json:"tool"`
+	PermissionMode   string    `json:"perm_mode"`
+	Decision         string    `json:"decision"`
+	FallthroughKind  string    `json:"ft_kind,omitempty"`
+	Forced           bool      `json:"forced,omitempty"`
+	Reason           string    `json:"reason,omitempty"`
+	CredentialSource string    `json:"credential_source,omitempty"`
+	DenyMessage      string    `json:"deny_msg,omitempty"`
+	Model            string    `json:"model,omitempty"`
+	InputTokens      int64     `json:"in_tok,omitempty"`
+	// CachedInputTokens is the part of InputTokens the provider read from
+	// its prompt cache, which costs less.
+	CachedInputTokens int64           `json:"cached_in_tok,omitempty"`
+	OutputTokens      int64           `json:"out_tok,omitempty"`
+	ElapsedMS         int64           `json:"elapsed_ms"`
+	Error             string          `json:"error,omitempty"`
+	ToolInput         ToolInputFields `json:"tool_input,omitzero"`
 }

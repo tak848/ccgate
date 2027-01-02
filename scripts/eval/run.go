@@ -27,16 +27,18 @@ var passedEnv = []string{"CCGATE_", "ANTHROPIC_", "OPENAI_", "GEMINI_", "AWS_"}
 
 // Result is the outcome of one run of a case.
 type Result struct {
-	Case         string `json:"case"`
-	Want         string `json:"want"`
-	Got          string `json:"got,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	DenyMessage  string `json:"deny_message,omitempty"`
-	Error        string `json:"error,omitempty"`
-	Model        string `json:"model,omitempty"`
-	ElapsedMS    int64  `json:"elapsed_ms"`
-	InputTokens  int64  `json:"input_tokens"`
-	OutputTokens int64  `json:"output_tokens"`
+	Case        string `json:"case"`
+	Want        string `json:"want"`
+	Got         string `json:"got,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	DenyMessage string `json:"deny_message,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Model       string `json:"model,omitempty"`
+	ElapsedMS   int64  `json:"elapsed_ms"`
+	InputTokens int64  `json:"input_tokens"`
+	// CachedTokens is the part of InputTokens read from the prompt cache.
+	CachedTokens int64 `json:"cached_input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
 }
 
 // runner runs cases with one ccgate binary.
@@ -61,7 +63,8 @@ func (r runner) run(ctx context.Context, c Case, number int) Result {
 		return result
 	}
 	result.Reason, result.DenyMessage, result.Model = entry.Reason, entry.DenyMessage, entry.Model
-	result.ElapsedMS, result.InputTokens, result.OutputTokens = entry.ElapsedMS, entry.InputTokens, entry.OutputTokens
+	result.ElapsedMS = entry.ElapsedMS
+	result.InputTokens, result.CachedTokens, result.OutputTokens = entry.InputTokens, entry.CachedInputTokens, entry.OutputTokens
 	result.Got, err = verdictOf(entry)
 	if err != nil {
 		result.Error = err.Error()
@@ -115,7 +118,7 @@ func verdictOf(e metrics.Entry) (string, error) {
 		return verdictAllow, nil
 	case e.Decision == "deny":
 		return verdictDeny, nil
-	case e.FallthroughKind == llm.FallthroughKindProtectedFile:
+	case e.FallthroughKind == llm.FallthroughKindProtectedFile, e.FallthroughKind == llm.FallthroughKindUnverifiedRequest:
 		return verdictAsk, nil
 	default:
 		return "", fmt.Errorf("the LLM did not judge the request: %s %s", e.FallthroughKind, e.Reason)

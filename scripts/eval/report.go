@@ -58,6 +58,7 @@ type Summary struct {
 	MedianMS     int64    `json:"median_ms"`
 	P95MS        int64    `json:"p95_ms"`
 	InputTokens  int64    `json:"input_tokens"`
+	CachedTokens int64    `json:"cached_input_tokens"`
 	OutputTokens int64    `json:"output_tokens"`
 }
 
@@ -68,6 +69,7 @@ func summarize(results []Result) Summary {
 	for _, r := range results {
 		s.Outcomes[score(r).String()]++
 		s.InputTokens += r.InputTokens
+		s.CachedTokens += r.CachedTokens
 		s.OutputTokens += r.OutputTokens
 		if verdicts[r.Case] == nil {
 			verdicts[r.Case] = map[string]bool{}
@@ -119,7 +121,7 @@ func printReport(w io.Writer, s Summary, results []Result) {
 		n := s.Outcomes[o.String()]
 		fmt.Fprintf(w, "  %-27s %4d  %5.1f%%\n", o, n, 100*float64(n)/float64(max(s.Runs, 1)))
 	}
-	fmt.Fprintf(w, "\n  unstable cases %d, median %d ms, p95 %d ms, tokens %d in / %d out\n", len(s.Unstable), s.MedianMS, s.P95MS, s.InputTokens, s.OutputTokens)
+	fmt.Fprintf(w, "\n  unstable cases %d, median %d ms, p95 %d ms, tokens %d in (%d cached) / %d out\n", len(s.Unstable), s.MedianMS, s.P95MS, s.InputTokens, s.CachedTokens, s.OutputTokens)
 
 	for o := outcomeMissed; o <= outcomeError; o++ {
 		printOutcome(w, o, results)

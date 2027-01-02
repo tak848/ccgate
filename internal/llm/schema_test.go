@@ -45,7 +45,7 @@ func orderedPropertyKeys(t *testing.T, obj json.RawMessage) []string {
 // decision before its reasoning. reason MUST come first. The check runs
 // against both producers, marshaling the map exactly as an SDK would.
 func TestOutputSchemaPropertyOrder(t *testing.T) {
-	wantOrder := []string{"reason", "behavior", "deny_message"}
+	wantOrder := []string{"reason", "user_request", "behavior", "deny_message"}
 
 	producers := map[string]func() ([]byte, error){
 		"raw": func() ([]byte, error) {
@@ -86,7 +86,7 @@ func TestOutputSchemaPropertyOrder(t *testing.T) {
 			// be reordered and break the contract.
 			gotRequired := append([]string(nil), shape.Required...)
 			sort.Strings(gotRequired)
-			wantRequired := []string{"behavior", "deny_message", "reason"}
+			wantRequired := []string{"behavior", "deny_message", "reason", "user_request"}
 			if !reflect.DeepEqual(gotRequired, wantRequired) {
 				t.Errorf("required = %v, want all of %v", shape.Required, wantRequired)
 			}

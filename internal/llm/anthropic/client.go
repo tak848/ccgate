@@ -164,10 +164,11 @@ func decide(ctx context.Context, p llm.Prompt, reasoningEffort string, bedrock b
 	message, err := client.Messages.New(ctx, anthropicsdk.MessageNewParams{
 		Model:     anthropicsdk.Model(p.Model),
 		MaxTokens: maxTokens,
-		System:    []anthropicsdk.TextBlockParam{{Text: p.System}},
-		Messages: []anthropicsdk.MessageParam{
-			anthropicsdk.NewUserMessage(anthropicsdk.NewTextBlock(p.User)),
-		},
+		System: []anthropicsdk.TextBlockParam{{
+			Text:         p.System,
+			CacheControl: anthropicsdk.NewCacheControlEphemeralParam(),
+		}},
+		Messages: []anthropicsdk.MessageParam{anthropicsdk.NewUserMessage(userBlocks(p)...)},
 		OutputConfig: anthropicsdk.OutputConfigParam{
 			Format: anthropicsdk.JSONOutputFormatParam{Schema: schema},
 			Effort: effort,
@@ -183,8 +184,9 @@ func decide(ctx context.Context, p llm.Prompt, reasoningEffort string, bedrock b
 	}
 
 	usage := &llm.Usage{
-		InputTokens:  message.Usage.InputTokens,
-		OutputTokens: message.Usage.OutputTokens,
+		InputTokens:       message.Usage.InputTokens + message.Usage.CacheReadInputTokens + message.Usage.CacheCreationInputTokens,
+		CachedInputTokens: message.Usage.CacheReadInputTokens,
+		OutputTokens:      message.Usage.OutputTokens,
 	}
 
 	// The classifier requests neither tools nor stop sequences. Only a
@@ -215,6 +217,21 @@ func decide(ctx context.Context, p llm.Prompt, reasoningEffort string, bedrock b
 	}
 
 	return llm.Result{Output: output, Usage: usage}, nil
+}
+
+// userBlocks keeps the blocks of the conversation apart, because a block is
+// the smallest unit the prompt cache reuses. The system prompt and the
+// conversation use up to four breakpoints, which is the API's limit.
+func userBlocks(p llm.Prompt) []anthropicsdk.ContentBlockParamUnion {
+	blocks := make([]anthropicsdk.ContentBlockParamUnion, 0, len(p.Conversation)+1)
+	for _, b := range p.Conversation {
+		block := anthropicsdk.NewTextBlock(b.Text)
+		if b.CacheBreakpoint {
+			block.OfText.CacheControl = anthropicsdk.NewCacheControlEphemeralParam()
+		}
+		blocks = append(blocks, block)
+	}
+	return append(blocks, anthropicsdk.NewTextBlock(p.User))
 }
 
 // reasoningParams maps the cross-provider reasoning_effort value onto

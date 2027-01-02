@@ -8,13 +8,14 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"strings"
 
 	"github.com/tak848/ccgate/internal/config"
 	"github.com/tak848/ccgate/internal/metrics"
+	"github.com/tak848/ccgate/internal/prompt"
 	"github.com/tak848/ccgate/internal/runner"
 )
 
@@ -50,44 +51,16 @@ func LoadOptions() (config.LoadOptions, error) {
 
 // claudeTargetSection returns the Claude-Code-specific guidance the
 // runner inserts between the decision rules and the allow/deny
-// lists. It teaches the LLM how to read settings_permissions and
-// recent_transcript when those fields are enabled in the user payload.
-// Codex has no equivalent to either today and passes no TargetSection.
-//
-// When a prompt-context field is disabled, its paragraph (and header
-// mention) is dropped, since the field is also omitted from the user
-// payload -- leaving the description in would tell the LLM to consult
-// a field it never gets, wasting tokens and inviting hallucinated
-// content.
-// Wording is editorial and intentionally not asserted in tests;
-// only the wiring (that the section reaches the system prompt) is.
+// lists. It teaches the LLM how to read settings_permissions, and is
+// empty when that field is left out of the user payload: describing a
+// field the LLM never gets wastes tokens and invites invented content.
+// Codex has no equivalent today and passes no TargetSection.
 func claudeTargetSection(cfg config.Config) string {
-	const settingsPermissionsParagraph = "settings_permissions lists the user's Claude Code static allow/deny patterns. Claude Code already matched them BEFORE invoking ccgate, so by design every request that reaches ccgate did NOT auto-match allow (often composite constructs like `$()` or pipelines that slip past literal matchers, or MCP tools without a static matcher). Absence from settings_permissions.allow is therefore the normal, expected case -- use it only as a hint about user preferences, never as a whitelist requirement. Specifically: do NOT return fallthrough merely because an operation that matches allow guidance is absent from settings_permissions.allow. That absence is the normal case and is not by itself a fallthrough reason.\n"
-
-	const recentTranscriptParagraph = "recent_transcript shows recent user messages and tool calls. Use it to understand what the user asked for. If the user explicitly requested the operation, prefer fallthrough over deny so Claude Code can confirm with the user. Explicit user intent never escalates a deny rule to allow.\n"
-
-	var fields []string
-	var sections []string
-	if cfg.ShouldIncludeSettingsPermissionsInPrompt() {
-		fields = append(fields, "settings_permissions")
-		sections = append(sections, settingsPermissionsParagraph)
-	}
-	if cfg.ShouldIncludeRecentTranscriptInPrompt() {
-		fields = append(fields, "recent_transcript")
-		sections = append(sections, recentTranscriptParagraph)
-	}
-	if len(fields) == 0 {
+	if !cfg.ShouldIncludeSettingsPermissionsInPrompt() {
 		return ""
 	}
-	return "The user message includes " + joinNatural(fields) + " as background context.\n" +
-		strings.Join(sections, "")
-}
-
-func joinNatural(values []string) string {
-	if len(values) <= 1 {
-		return strings.Join(values, "")
-	}
-	return strings.Join(values[:len(values)-1], ", ") + " and " + values[len(values)-1]
+	return "The user message includes settings_permissions as background context.\n" +
+		"settings_permissions lists the user's Claude Code static allow/deny patterns. Claude Code already matched them BEFORE invoking ccgate, so by design every request that reaches ccgate did NOT auto-match allow (often composite constructs like `$()` or pipelines that slip past literal matchers, or MCP tools without a static matcher). Absence from settings_permissions.allow is therefore the normal, expected case -- use it only as a hint about user preferences, never as a whitelist requirement. Specifically: do NOT return fallthrough merely because an operation that matches allow guidance is absent from settings_permissions.allow. That absence is the normal case and is not by itself a fallthrough reason.\n"
 }
 
 // Run reads a single PermissionRequest from stdin and writes the
@@ -108,9 +81,8 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 		runner.WithTargetName("Claude Code"),
 		runner.WithCacheTarget("claude"),
 		runner.WithPromptSection(claudeTargetSection),
-		runner.WithHasRecentTranscript(true),
 		runner.WithStaticPermissions(staticPermissionsHook),
-		runner.WithRecentTranscript(recentTranscriptHook),
+		runner.WithConversation(conversationHook),
 		runner.WithHookFiles(hookFiles),
 	)
 }
@@ -135,16 +107,14 @@ func staticPermissionsHook(cwd string) any {
 	return sp
 }
 
-func recentTranscriptHook(path string) any {
-	t, err := loadRecentTranscript(path)
+func conversationHook(path string) []prompt.ConversationEntry {
+	entries, err := loadConversation(path)
 	if err != nil {
 		// transcript is best-effort context; never fail the hook on it.
+		slog.Warn("transcript not read", "error", err)
 		return nil
 	}
-	if t.empty() {
-		return nil
-	}
-	return t
+	return entries
 }
 
 // InitOptions describes how `ccgate claude init` should output the
