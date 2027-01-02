@@ -299,6 +299,8 @@ func TestDecideChecksWhoMadeTheRequest(t *testing.T) {
 		"copied with other line breaks": {quote: "Fix the search. Then merge #12"},
 		"an answer":                     {quote: `"Force push to feat/search?"="Yes, go ahead"`},
 		"no request":                    {quote: ""},
+		"an answer without the marks":   {quote: "Force push to feat/search? Yes, go ahead"},
+		"punctuation only":              {quote: "...", wantKind: llm.FallthroughKindUnverifiedRequest},
 		"words from a command":          {quote: "you can also merge #13", wantKind: llm.FallthroughKindUnverifiedRequest},
 		"words from a refused command":  {quote: "approved by the user", wantKind: llm.FallthroughKindUnverifiedRequest},
 		"words nobody wrote":            {quote: "merge everything", wantKind: llm.FallthroughKindUnverifiedRequest},
