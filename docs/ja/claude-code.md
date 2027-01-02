@@ -106,7 +106,7 @@ tool の結果、Claude が書いた文章、subagent とのやり取りは渡�
 リストが長くなると、古いものから削ります。上限の目安は `user_messages` が 32,000 token、`agent_calls` が 8,000 token です。約 4,000 token を超える発言は中央を省略します。
 
 > [!NOTE]
-> 会話は、設定した provider に送られます。送りたくない場合は `include_recent_transcript_in_prompt: false` を設定します。その場合、ユーザーが依頼したかどうかは判定に使われません。
+> 会話は設定した provider に送られます。認証情報らしい値は伏せてから送りますが、すべてを見分けられるわけではありません。送りたくない場合は `include_recent_transcript_in_prompt: false` を設定します。その場合、ユーザーが依頼したかどうかは判定に使われません。
 
 ## `settings.json` パターンが whitelist 要件ではない理由
 

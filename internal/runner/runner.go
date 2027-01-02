@@ -37,6 +37,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	anthropicsdk "github.com/anthropics/anthropic-sdk-go/v2"
 	openaisdk "github.com/openai/openai-go/v4"
@@ -938,12 +939,23 @@ func buildPrompt(cfg config.Config, in HookInput, ro runtimeOptions) (llm.Prompt
 }
 
 // saidByUser reports whether the quote is part of something the user said.
-// Spaces and line breaks do not count, because the LLM does not always
-// copy them. An empty quote claims nothing.
+// Only letters and digits count, because the LLM does not always copy
+// spaces, quotation marks, and other punctuation. An empty quote claims
+// nothing.
 func saidByUser(quote string, words []string) bool {
-	withoutSpace := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	quote = withoutSpace(quote)
-	return quote == "" || slices.ContainsFunc(words, func(s string) bool { return strings.Contains(withoutSpace(s), quote) })
+	if strings.TrimSpace(quote) == "" {
+		return true
+	}
+	lettersOf := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) {
+				return r
+			}
+			return -1
+		}, s)
+	}
+	quote = lettersOf(quote)
+	return quote != "" && slices.ContainsFunc(words, func(s string) bool { return strings.Contains(lettersOf(s), quote) })
 }
 
 func redactedUserMessage(user string) string {

@@ -57,11 +57,15 @@ const (
 	// log. The middle is cut, because a request tends to be at either end.
 	maxUserTextTokens = 4_000
 	maxToolInputRunes = 300
+	// maskedInputRunes is how much of a call is searched for credentials. It
+	// is longer than what is kept, so that a credential at the cut is still
+	// recognized.
+	maskedInputRunes = 2 * maxToolInputRunes
 )
 
-type renderedEntry struct {
+type numberedEntry struct {
+	n      int
 	entry  ConversationEntry
-	line   string
 	tokens int
 }
 
@@ -69,38 +73,47 @@ type renderedEntry struct {
 // messages come first because they change less often: a new call then
 // leaves everything before it cached.
 func addConversation(p *llm.Prompt, entries []ConversationEntry) error {
-	var said, calls []renderedEntry
+	var said, calls []numberedEntry
 	for i, e := range entries {
-		line, err := renderEntry(i+1, e)
-		if err != nil {
-			return err
-		}
-		r := renderedEntry{entry: e, line: line, tokens: estimateTokens(line)}
+		e = cut(e)
+		numbered := numberedEntry{n: i + 1, entry: e, tokens: e.estimateTokens()}
 		if e.Tool == "" {
-			said = append(said, r)
+			said = append(said, numbered)
 		} else {
-			calls = append(calls, r)
+			calls = append(calls, numbered)
 		}
 	}
-	said, calls = userMessages.trim(said), agentCalls.trim(calls)
-	for _, r := range said {
-		p.UserWords = append(p.UserWords, r.entry.User, r.entry.UserAnswer, r.entry.UserApprovedPlan, r.entry.UserSaid)
+	saidBlocks, err := userMessages.blocks(said, func(e ConversationEntry) {
+		p.UserWords = append(p.UserWords, e.User, e.UserAnswer, e.UserApprovedPlan, e.UserSaid)
+	})
+	if err != nil {
+		return err
 	}
-	blocks := userMessages.blocks(said)
-	blocks[len(blocks)-1].CacheBreakpoint = true
-	p.Conversation = slices.Concat(blocks, agentCalls.blocks(calls))
+	saidBlocks[len(saidBlocks)-1].CacheBreakpoint = true
+	callBlocks, err := agentCalls.blocks(calls, func(ConversationEntry) {})
+	if err != nil {
+		return err
+	}
+	p.Conversation = slices.Concat(saidBlocks, callBlocks)
 	return nil
 }
 
-// blocks returns the list with a cache breakpoint after the last complete
-// block.
-func (s section) blocks(entries []renderedEntry) []llm.Block {
+// blocks returns the list, without what does not fit, with a cache
+// breakpoint after the last complete block. It calls seen with each entry
+// as the LLM gets it.
+func (s section) blocks(entries []numberedEntry, seen func(ConversationEntry)) ([]llm.Block, error) {
 	var blocks []llm.Block
 	var text strings.Builder
 	text.WriteString("<" + s.tag + ">\n")
 	tokens := 0
-	for _, e := range entries {
-		text.WriteString(e.line + "\n")
+	for _, e := range s.trim(entries) {
+		shown := mask(e.entry)
+		seen(shown)
+		line, err := render(e.n, shown)
+		if err != nil {
+			return nil, err
+		}
+		text.WriteString(line + "\n")
 		tokens += e.tokens
 		if tokens >= chunkTokens {
 			blocks = append(blocks, llm.Block{Text: text.String()})
@@ -112,12 +125,12 @@ func (s section) blocks(entries []renderedEntry) []llm.Block {
 		blocks[len(blocks)-1].CacheBreakpoint = true
 	}
 	text.WriteString("</" + s.tag + ">\n")
-	return append(blocks, llm.Block{Text: text.String()})
+	return append(blocks, llm.Block{Text: text.String()}), nil
 }
 
 // trim replays how the list grew, so that all requests of a session cut it
 // at the same points. Older entries go first.
-func (s section) trim(entries []renderedEntry) []renderedEntry {
+func (s section) trim(entries []numberedEntry) []numberedEntry {
 	start, total := 0, 0
 	for i, e := range entries {
 		total += e.tokens
@@ -131,14 +144,33 @@ func (s section) trim(entries []renderedEntry) []renderedEntry {
 	return entries[start:]
 }
 
-func renderEntry(n int, e ConversationEntry) (string, error) {
-	e.User = cutMiddle(e.User)
-	e.UserAnswer = cutMiddle(e.UserAnswer)
-	e.UserApprovedPlan = cutMiddle(e.UserApprovedPlan)
-	e.UserSaid = cutMiddle(e.UserSaid)
-	if runes := []rune(e.Input); len(runes) > maxToolInputRunes {
-		e.Input = string(runes[:maxToolInputRunes]) + "..."
+// cut shortens the texts of the entry. A call keeps more than the LLM gets,
+// so that mask still recognizes a credential at the end.
+func cut(e ConversationEntry) ConversationEntry {
+	e.User, e.UserAnswer = cutMiddle(e.User), cutMiddle(e.UserAnswer)
+	e.UserApprovedPlan, e.UserSaid = cutMiddle(e.UserApprovedPlan), cutMiddle(e.UserSaid)
+	e.Input = cutEnd(e.Input, maskedInputRunes)
+	return e
+}
+
+func mask(e ConversationEntry) ConversationEntry {
+	e.User, e.UserAnswer = maskText(e.User), maskText(e.UserAnswer)
+	e.UserApprovedPlan, e.UserSaid = maskText(e.UserApprovedPlan), maskText(e.UserSaid)
+	e.Input = cutEnd(maskCall(e.Input), maxToolInputRunes)
+	return e
+}
+
+// estimateTokens is about the size of the line that render makes.
+func (e ConversationEntry) estimateTokens() int {
+	const fieldNames = 10
+	tokens := fieldNames + estimateTokens(cutEnd(e.Input, maxToolInputRunes))
+	for _, s := range []string{e.User, e.UserAnswer, e.UserApprovedPlan, e.UserSaid} {
+		tokens += estimateTokens(s)
 	}
+	return tokens
+}
+
+func render(n int, e ConversationEntry) (string, error) {
 	line, err := json.Marshal(struct {
 		N int `json:"n"`
 		ConversationEntry
@@ -147,6 +179,20 @@ func renderEntry(n int, e ConversationEntry) (string, error) {
 		return "", fmt.Errorf("encode a conversation entry: %w", err)
 	}
 	return angleBracketEscaper.Replace(string(line)), nil
+}
+
+func cutEnd(s string, maxRunes int) string {
+	if len(s) <= maxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i] + "..."
+		}
+		n++
+	}
+	return s
 }
 
 func cutMiddle(s string) string {
