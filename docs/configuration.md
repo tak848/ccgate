@@ -162,6 +162,8 @@ ccgate devin  metrics --days 7         # same shape, devin side
 }
 ```
 
+`tool_input` holds `command`, `file_path`, `path`, and `pattern`. For MCP tools, and for tools with none of these fields, `arguments` holds all arguments as one line of JSON. Strings longer than 200 characters are shortened, and string values are replaced with `[REDACTED]` when the argument name contains a word such as `password`, `token`, or `secret`. A secret in any other argument is recorded as it is; set `metrics_disabled: true` to record nothing.
+
 `ft_kind` is filled when the LLM returned (or the runtime forced) a fallthrough; the value tells you which fallback path fired (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`). `forced=true` means `fallthrough_strategy` promoted an LLM `fallthrough` into the recorded `decision`.
 
 `credential_source` is set only when `ft_kind=credential_unavailable`. It carries the credential stage that produced (or failed to produce) the credential — `exec` / `file` / `cache` / `lock` (matching the keystore-managed `auth.type=exec` / `auth.type=file` paths) plus `profile` (Anthropic-only `auth.type=profile`, which delegates resolution to anthropic-sdk-go and never touches the keystore) and `aws` (`auth.type=bedrock`, which delegates resolution to the AWS SDK). The set is open and consumers parsing this field should treat it as a free-form short string and tolerate unknown values rather than enum-validate it.

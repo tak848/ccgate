@@ -3,13 +3,16 @@ package metrics
 import "time"
 
 // ToolInputFields is the structured subset of HookToolInput recorded in metrics.
-// Only command/file_path/path/pattern are captured; content/content_updates are
-// intentionally omitted to keep JSONL compact and avoid storing file contents.
+// content/content_updates are intentionally omitted to keep JSONL compact and
+// avoid storing file contents.
 type ToolInputFields struct {
 	Command  string `json:"command,omitempty"`
 	FilePath string `json:"file_path,omitempty"`
 	Path     string `json:"path,omitempty"`
 	Pattern  string `json:"pattern,omitempty"`
+	// Arguments is set for MCP tools and for tools without any of the fields
+	// above. See CompactArguments.
+	Arguments string `json:"arguments,omitempty"`
 }
 
 // Entry represents a single ccgate invocation for metrics.

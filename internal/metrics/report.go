@@ -469,7 +469,10 @@ func rankToolInputSummaries(m map[aggKey]*ToolInputSummary, top int) []ToolInput
 		if out[i].ToolInput.Path != out[j].ToolInput.Path {
 			return out[i].ToolInput.Path < out[j].ToolInput.Path
 		}
-		return out[i].ToolInput.Pattern < out[j].ToolInput.Pattern
+		if out[i].ToolInput.Pattern != out[j].ToolInput.Pattern {
+			return out[i].ToolInput.Pattern < out[j].ToolInput.Pattern
+		}
+		return out[i].ToolInput.Arguments < out[j].ToolInput.Arguments
 	})
 	if len(out) > top {
 		out = out[:top]
@@ -516,6 +519,8 @@ func humanInt(n int64) string {
 func formatToolInputLine(tif ToolInputFields) string {
 	var s string
 	switch {
+	case tif.Arguments != "":
+		s = tif.Arguments
 	case tif.Command != "":
 		s = tif.Command
 	case tif.FilePath != "":
