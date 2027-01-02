@@ -112,6 +112,10 @@
                   "type": "string",
                   "const": "bedrock"
                 },
+                "profile": {
+                  "type": "string",
+                  "description": "AWS profile name. Takes precedence over AWS_PROFILE and over credentials in the environment. Omit to use the AWS SDK credential chain."
+                },
                 "region": {
                   "type": "string",
                   "minLength": 1,

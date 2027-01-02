@@ -42,6 +42,11 @@ type Client struct {
 	// else calls InvokeModel with the Anthropic Messages format.
 	Provider string
 
+	// Profile is the AWS profile to use, ahead of AWS_PROFILE and of
+	// credentials in the environment. Empty leaves the choice to the AWS
+	// SDK.
+	Profile string
+
 	// Region is empty to use the AWS SDK's region resolution.
 	Region string
 
@@ -61,7 +66,7 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		defer cancel()
 	}
 
-	cfg, err := loadAWSConfig(ctx, c.Region)
+	cfg, err := loadAWSConfig(ctx, c.Profile, c.Region)
 	if err != nil {
 		return llm.Result{}, err
 	}
@@ -98,13 +103,13 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 // loadAWSConfig resolves the region and credentials. Failures are logged
 // by class, because raw SDK errors may include output from
 // credential_process, and returned as ErrCredentialsUnavailable.
-func loadAWSConfig(ctx context.Context, region string) (aws.Config, error) {
+func loadAWSConfig(ctx context.Context, profile, region string) (aws.Config, error) {
 	// The Anthropic SDK gives this token unconditional precedence over
 	// SigV4, even when a role or profile was explicitly selected.
 	if os.Getenv("AWS_BEARER_TOKEN_BEDROCK") != "" {
 		return aws.Config{}, credentialsUnavailable("bearer_token_set")
 	}
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region), config.WithSharedConfigProfile(profile))
 	if err != nil {
 		return aws.Config{}, credentialsUnavailable(classifyCredentialError(err))
 	}

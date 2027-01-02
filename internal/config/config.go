@@ -245,6 +245,8 @@ type AuthConfig struct {
 	// not as a generic "name" — the latter reads ambiguously next to
 	// the type=exec / type=file branches that name their value fields
 	// after the value itself (`command`, `path`).
+	// For type=bedrock it is the AWS profile name, ahead of AWS_PROFILE
+	// and of credentials in the environment.
 	Profile string `json:"profile,omitempty"`
 	// Region is the AWS region for type=bedrock. Empty uses the AWS
 	// SDK's region resolution.
@@ -372,6 +374,7 @@ func authProfileBranchSchema() *jsonschema.Schema {
 func authBedrockBranchSchema() *jsonschema.Schema {
 	props := orderedmap.New[string, *jsonschema.Schema]()
 	props.Set("type", &jsonschema.Schema{Type: "string", Const: AuthTypeBedrock})
+	props.Set("profile", &jsonschema.Schema{Type: "string", Description: "AWS profile name. Takes precedence over AWS_PROFILE and over credentials in the environment. Omit to use the AWS SDK credential chain."})
 	props.Set("region", &jsonschema.Schema{Type: "string", MinLength: new(uint64(1)), Description: "AWS region of the Bedrock Runtime endpoint. Omit to use AWS_REGION or the shared AWS configuration. Anthropic and OpenAI providers only."})
 	return &jsonschema.Schema{
 		Type:                 "object",

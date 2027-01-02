@@ -1021,7 +1021,13 @@ func isKnownProvider(name string) bool {
 func newProviderClient(providerName string, p config.ProviderConfig, apiKey, baseURL string) llm.Provider {
 	effort := p.GetReasoningEffort()
 	if p.Auth != nil && p.Auth.Type == config.AuthTypeBedrock {
-		return &bedrock.Client{Provider: providerName, Region: p.Auth.Region, BaseURL: baseURL, ReasoningEffort: effort}
+		return &bedrock.Client{
+			Provider:        providerName,
+			Profile:         p.Auth.Profile,
+			Region:          p.Auth.Region,
+			BaseURL:         baseURL,
+			ReasoningEffort: effort,
+		}
 	}
 	switch providerName {
 	case "openai":

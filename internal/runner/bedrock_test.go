@@ -316,3 +316,60 @@ func TestBedrockCredentialFailure(t *testing.T) {
 		})
 	}
 }
+
+// auth.profile keeps ccgate on its own AWS identity while the tool that
+// runs the hook, whose environment it inherits, uses another one.
+func TestBedrockProfile(t *testing.T) {
+	const (
+		credentials = "[work]\naws_access_key_id=WORK\naws_secret_access_key=test\n[ccgate]\naws_access_key_id=CCGATE\naws_secret_access_key=test\n"
+		awsConfig   = "[profile work]\nregion=eu-west-1\n[profile ccgate]\nregion=us-west-2\n"
+	)
+	for name, tc := range map[string]struct {
+		profile, region string
+		env             map[string]string
+		wantScope       string // access key and region in the signature
+	}{
+		"AWS_PROFILE without auth.profile": {env: map[string]string{"AWS_PROFILE": "work"}, wantScope: "WORK/eu-west-1"},
+		"auth.profile alone":               {profile: "ccgate", wantScope: "CCGATE/us-west-2"},
+		"auth.profile over AWS_PROFILE":    {profile: "ccgate", env: map[string]string{"AWS_PROFILE": "work"}, wantScope: "CCGATE/us-west-2"},
+		"auth.profile over access keys": {
+			profile: "ccgate", env: map[string]string{"AWS_ACCESS_KEY_ID": "ENV", "AWS_SECRET_ACCESS_KEY": "test", "AWS_SESSION_TOKEN": "session"},
+			wantScope: "CCGATE/us-west-2",
+		},
+		"auth.region over the profile's": {profile: "ccgate", region: "us-east-1", wantScope: "CCGATE/us-east-1"},
+	} {
+		for provider, model := range map[string]string{"anthropic": testClaudeModel, "openai": testGPTModel} {
+			t.Run(name+"/"+provider, func(t *testing.T) {
+				isolateAWS(t)
+				for file, data := range map[string]string{os.Getenv("AWS_SHARED_CREDENTIALS_FILE"): credentials, os.Getenv("AWS_CONFIG_FILE"): awsConfig} {
+					if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for k, v := range tc.env {
+					t.Setenv(k, v)
+				}
+				var got string
+				setBedrockTransport(t, func(r *http.Request) (*http.Response, error) {
+					// Credential=<key>/<date>/<region>/bedrock/aws4_request
+					_, scope, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+					if parts := strings.Split(scope, "/"); len(parts) > 2 {
+						got = parts[0] + "/" + parts[2]
+					}
+					return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+				})
+				cfg := bedrockConfig(provider, model, "")
+				cfg.Provider.Auth.Profile, cfg.Provider.Auth.Region = tc.profile, tc.region
+				if err := cfg.Validate(); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, _, _, _, _, err := decide(t.Context(), cfg, HookInput{ToolName: "Read", Cwd: t.TempDir()}, runtimeOptions{targetName: "test"}); err != nil {
+					t.Fatal(err)
+				}
+				if got != tc.wantScope {
+					t.Errorf("signed as %q, want %q", got, tc.wantScope)
+				}
+			})
+		}
+	}
+}

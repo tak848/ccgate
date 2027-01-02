@@ -70,7 +70,7 @@ func (c Config) Validate() error {
 //     the file read for stalled mounts). command / cache_key /
 //     shell are forbidden.
 //   - type=profile: see validateAuthProfile.
-//   - type=bedrock: region optional. Everything else is forbidden.
+//   - type=bedrock: profile and region optional. Everything else is forbidden.
 //   - type unknown / empty: rejected.
 //
 // region is forbidden for every type but bedrock.
@@ -103,9 +103,12 @@ func validateAuth(a *AuthConfig) error {
 }
 
 // validateAuthBedrock rejects the fields of the other types. The AWS SDK
-// owns the credential lifecycle, and AWS_PROFILE selects the AWS profile.
+// owns the credential lifecycle.
 func validateAuthBedrock(a *AuthConfig) error {
 	var errs []error
+	if a.Profile != "" && strings.TrimSpace(a.Profile) == "" {
+		errs = append(errs, fmt.Errorf("provider.auth.profile must not be whitespace only"))
+	}
 	if a.Region != "" && !bedrock.ValidRegion(a.Region) {
 		errs = append(errs, fmt.Errorf("provider.auth.region %q is not an AWS region", a.Region))
 	}
@@ -116,7 +119,6 @@ func validateAuthBedrock(a *AuthConfig) error {
 		{"command", a.Command != ""},
 		{"shell", a.Shell != ""},
 		{"path", a.Path != nil},
-		{"profile", a.Profile != ""},
 		{"refresh_margin_ms", a.RefreshMarginMS != nil},
 		{"timeout_ms", a.TimeoutMS != nil},
 		{"cache_key", a.CacheKey != ""},
@@ -137,7 +139,7 @@ func validateAuthExec(a *AuthConfig) error {
 		errs = append(errs, fmt.Errorf("provider.auth.path is only allowed when type=%q", AuthTypeFile))
 	}
 	if a.Profile != "" {
-		errs = append(errs, fmt.Errorf("provider.auth.profile is only allowed when type=%q", AuthTypeProfile))
+		errs = append(errs, fmt.Errorf("provider.auth.profile is only allowed when type is %q or %q", AuthTypeProfile, AuthTypeBedrock))
 	}
 	switch a.Shell {
 	case "", AuthShellBash, AuthShellPowerShell:
@@ -176,7 +178,7 @@ func validateAuthFile(a *AuthConfig) error {
 		errs = append(errs, fmt.Errorf("provider.auth.shell is only allowed when type=%q", AuthTypeExec))
 	}
 	if a.Profile != "" {
-		errs = append(errs, fmt.Errorf("provider.auth.profile is only allowed when type=%q", AuthTypeProfile))
+		errs = append(errs, fmt.Errorf("provider.auth.profile is only allowed when type is %q or %q", AuthTypeProfile, AuthTypeBedrock))
 	}
 	if a.TimeoutMS != nil && *a.TimeoutMS <= 0 {
 		errs = append(errs, fmt.Errorf("provider.auth.timeout_ms must be positive, got %d", *a.TimeoutMS))

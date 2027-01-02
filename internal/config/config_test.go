@@ -172,19 +172,20 @@ func TestValidateAuthFields(t *testing.T) {
 		"profile with timeout_ms":         {auth: &AuthConfig{Type: "profile", Profile: "ccgate", TimeoutMS: new(60000)}, wantErr: true},
 		"profile with cache_key":          {auth: &AuthConfig{Type: "profile", CacheKey: "prod"}, wantErr: true},
 
-		// Cross-type guards: profile field is profile-only.
+		// Cross-type guards: exec and file have no profile.
 		"exec with profile": {auth: &AuthConfig{Type: "exec", Command: "x", Profile: "ccgate"}, wantErr: true},
 		"file with profile": {auth: &AuthConfig{Type: "file", Path: new(absKey), Profile: "ccgate"}, wantErr: true},
 
-		// type=bedrock: region optional, and nothing else. region is
-		// bedrock-only.
+		// type=bedrock: profile and region optional, and nothing else.
+		// region is bedrock-only.
 		"bedrock ok":                  {auth: &AuthConfig{Type: "bedrock"}, wantErr: false},
 		"bedrock with region":         {auth: &AuthConfig{Type: "bedrock", Region: "us-gov-west-1"}, wantErr: false},
+		"bedrock with profile":        {auth: &AuthConfig{Type: "bedrock", Profile: "ccgate"}, wantErr: false},
+		"bedrock with blank profile":  {auth: &AuthConfig{Type: "bedrock", Profile: "  "}, wantErr: true},
 		"bedrock with a host":         {auth: &AuthConfig{Type: "bedrock", Region: "us-east-1.example.com/path"}, wantErr: true},
 		"bedrock with command":        {auth: &AuthConfig{Type: "bedrock", Command: "x"}, wantErr: true},
 		"bedrock with shell":          {auth: &AuthConfig{Type: "bedrock", Shell: AuthShellBash}, wantErr: true},
 		"bedrock with path":           {auth: &AuthConfig{Type: "bedrock", Path: new(absKey)}, wantErr: true},
-		"bedrock with profile":        {auth: &AuthConfig{Type: "bedrock", Profile: "p"}, wantErr: true},
 		"bedrock with refresh_margin": {auth: &AuthConfig{Type: "bedrock", RefreshMarginMS: new(1)}, wantErr: true},
 		"bedrock with timeout_ms":     {auth: &AuthConfig{Type: "bedrock", TimeoutMS: new(1)}, wantErr: true},
 		"bedrock with cache_key":      {auth: &AuthConfig{Type: "bedrock", CacheKey: "x"}, wantErr: true},

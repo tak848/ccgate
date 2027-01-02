@@ -53,7 +53,7 @@ provider に渡す credential が静的な環境変数では追いつかない�
 | `auth.command` | string | `""` | (`exec` 専用、必須) シェルコマンド。stdout が認証情報 |
 | `auth.shell` | `"bash"` / `"powershell"` | `"bash"` | (`exec` 専用) `auth.command` を実行するシェル。`powershell` は `pwsh` を優先解決、無ければ `powershell` に fallback |
 | `auth.path` | string | `$XDG_STATE_HOME/ccgate/<target>/auth_key.json` | (`file` 専用) 認証情報ファイルのパス。省略でデフォルトを使用 |
-| `auth.profile` | string | `""` | (`profile` 専用) Anthropic profile 名 (`ant auth login --profile <name>` が `<config_dir>/credentials/<name>.json` に書く値)。空 / 省略時は SDK が `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"` を解決 |
+| `auth.profile` | string | `""` | (`profile` / `bedrock` 専用) `profile` では Anthropic profile 名 (`ant auth login --profile <name>` が `<config_dir>/credentials/<name>.json` に書く値)。空 / 省略時は SDK が `$ANTHROPIC_PROFILE` → `<config_dir>/active_config` → `"default"` を解決。`bedrock` では AWS の profile 名、[Amazon Bedrock](#amazon-bedrock-anthropic-と-openai) を参照 |
 | `auth.region` | string | `""` | (`bedrock` 専用) AWS の region。省略時は `AWS_REGION` または共有の AWS 設定を使用 |
 | `auth.refresh_margin_ms` | int (ms) | `60000` | `expires_at` の何 ms 前で期限切れ扱いにするか。`0` で無効。(`exec` / `file` 専用 — `profile` と `bedrock` は SDK が refresh を担当するので指定不可) |
 | `auth.timeout_ms` | int (ms) | `30000` | Resolve 1 回の上限。`> 0`。(`exec` / `file` 専用) |
@@ -132,7 +132,7 @@ ant auth login --profile ccgate         # ブラウザが開き ~/.config/anthro
   provider: {
     name: 'anthropic',
     model: 'us.anthropic.claude-haiku-5-5',
-    auth: { type: 'bedrock', region: 'us-east-1' },
+    auth: { type: 'bedrock', region: 'us-east-1' },  // 任意: profile: 'my-profile'
   },
 }
 
@@ -141,14 +141,14 @@ ant auth login --profile ccgate         # ブラウザが開き ~/.config/anthro
   provider: {
     name: 'openai',
     model: 'us.openai.gpt-6-luna',
-    auth: { type: 'bedrock', region: 'us-east-1' },
+    auth: { type: 'bedrock', region: 'us-east-1' },  // 任意: profile: 'my-profile'
   },
 }
 ```
 
 モデルは [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html) に対応している必要があります。identity には、モデルと、使う場合は inference profile と推論先のモデルに対する `bedrock:InvokeModel` を許可してください。使える ID や region、ほかに必要な条件は、AWS のドキュメントにある各モデルの model card に書かれています。判定ごとに利用料金がかかります。
 
-**credential** は [AWS SDK の credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) で取得します。環境変数、`AWS_PROFILE`、web identity、コンテナやインスタンスの role を使えます。IAM Identity Center の場合は、事前に `aws sso login --profile my-profile` を実行し、hook を動かすプロセスに `AWS_PROFILE=my-profile` を渡してください。`AWS_BEARER_TOKEN_BEDROCK` は AWS の identity の代わりに使われてしまうため、解除してください。`provider.timeout_ms` は、リクエストに加えて credential の取得にも適用されます。
+**credential** は `auth.profile` に書いた AWS の profile から取得します。`AWS_PROFILE` や、環境変数にある credential より優先されます (hook は、自分を起動したツールの環境変数を引き継ぎます)。省略すると [AWS SDK の credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) に従い、環境変数、`AWS_PROFILE`、web identity、コンテナやインスタンスの role を使います。IAM Identity Center を使う profile の場合は、事前に `aws sso login --profile <name>` を実行してください。`AWS_BEARER_TOKEN_BEDROCK` は AWS の identity の代わりに使われてしまうため、解除してください。`provider.timeout_ms` は、リクエストに加えて credential の取得にも適用されます。
 
 **接続先** は region から決まります。VPC endpoint など別の接続先を使う場合は `provider.base_url` を設定し、`openai` では `/openai/v1` まで含めてください。`ANTHROPIC_BEDROCK_BASE_URL` のような接続先の環境変数は無視します。
 
@@ -277,8 +277,8 @@ provider が認証情報を拒否した場合、HTTP status のみで挙動が�
    - `credentials_missing`: `ant auth login --profile <name>` で credentials を発行。
    - `credentials_stat_failed`: credentials file または親 dir の `os.Stat` が "missing" 以外で失敗 (権限が典型)。`<config_dir>/credentials/` を mode 0700 に戻す。
 8. `auth.type=bedrock` の `aws_credentials` は、リクエストを送る前に失敗したことを示します。slog の `error_class` で原因を絞れます:
-   - `credentials_missing`: AWS の credential chain のどこにも credential がない。`AWS_PROFILE` と、hook を動かすプロセスの環境変数を確認。
-   - `profile_missing`: `AWS_PROFILE` の profile が AWS の設定にない。
+   - `credentials_missing`: AWS の credential chain のどこにも credential がない。`auth.profile`、`AWS_PROFILE` と、hook を動かすプロセスの環境変数を確認。
+   - `profile_missing`: `auth.profile` または `AWS_PROFILE` の profile が AWS の設定にない。
    - `sso_login_required`: `aws sso login --profile <name>` を実行。
    - `credential_process_failed`: profile の `credential_process` のコマンドを手動で実行して確認。
    - `aws_denied`: AWS が credential の発行を拒否した (role の引き受けなど)。
