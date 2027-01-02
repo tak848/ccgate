@@ -146,7 +146,7 @@ ant auth login --profile ccgate         # ブラウザが開き ~/.config/anthro
 }
 ```
 
-モデルは [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html) に対応している必要があります。identity には、モデルと、使う場合は inference profile と推論先のモデルに対する `bedrock:InvokeModel` を許可してください。使える ID や region、ほかに必要な条件は、AWS のドキュメントにある各モデルの model card に書かれています。判定ごとに利用料金がかかります。
+モデルは [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html) に対応している必要があります。identity には、モデルと、使う場合は inference profile と推論先のモデルに対する `bedrock:InvokeModel` を許可してください。使える ID や region、ほかに必要な条件は、AWS のドキュメントにある各モデルの model card に書かれています。Bedrock の gpt-oss では `reasoning_effort` を `'low'` 以上にしてください。判定ごとに利用料金がかかります。
 
 **credential** は `auth.profile` に書いた AWS の profile から取得します。`AWS_PROFILE` や、環境変数にある credential より優先されます (hook は、自分を起動したツールの環境変数を引き継ぎます)。省略すると [AWS SDK の credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) に従い、環境変数、`AWS_PROFILE`、web identity、コンテナやインスタンスの role を使います。IAM Identity Center を使う profile の場合は、事前に `aws sso login --profile <name>` を実行してください。`AWS_BEARER_TOKEN_BEDROCK` は AWS の identity の代わりに使われてしまうため、解除してください。`provider.timeout_ms` は、リクエストに加えて credential の取得にも適用されます。
 
@@ -286,7 +286,7 @@ provider が認証情報を拒否した場合、HTTP status のみで挙動が�
    - `bearer_token_set`: `AWS_BEARER_TOKEN_BEDROCK` を解除。
    - `timeout`: 取得に `provider.timeout_ms` より長くかかった。
 
-   `provider_auth` は、Bedrock がリクエストを拒否したことを示します。`error_type` に AWS のエラー名が入ります (権限不足なら `AccessDeniedException`)。
+   `provider_auth` は、Bedrock がリクエストを拒否したことを示します。`AccessDeniedException` と `permission_denied_error` では、IAM の権限不足やアカウントで使えないモデルといった理由が `error` に入ります。それ以外では `error_type` と `request_id` だけを記録します。
 9. `ant auth login` の後は `ant auth status` で `<config_dir>/active_config` を確認してください。Claude Code が想定外の profile を使い始めたら `rm <config_dir>/active_config` で参照先を消すか、`ant profile activate <previous-profile>` で戻します。
 
 reason の網羅は [configuration.md](configuration.md#credential_unavailable-の-reason-値) にあります。

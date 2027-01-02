@@ -145,6 +145,13 @@ func DecideWith(ctx context.Context, client openaigo.Client, p llm.Prompt, reaso
 		return llm.Result{Usage: usage, Unusable: true}, nil
 	}
 
+	// Amazon Bedrock puts the reasoning of gpt-oss in front of the JSON.
+	// Cut at the first closing tag, so that a verdict inside the
+	// reasoning leaves trailing text and fails to parse.
+	if reasoning, ok := strings.CutPrefix(text, "<reasoning>"); ok {
+		_, text, _ = strings.Cut(reasoning, "</reasoning>")
+	}
+
 	var output llm.Output
 	if err := json.Unmarshal([]byte(text), &output); err != nil {
 		return llm.Result{Usage: usage}, fmt.Errorf("parse LLM response: %w", err)

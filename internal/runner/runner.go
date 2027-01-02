@@ -534,10 +534,12 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 				"provider", cfg.Provider.Name,
 			}
 			if source == credentialSourceAWS {
-				// Tells a missing IAM permission (AccessDeniedException)
-				// from an expired credential. The message stays out: AWS
-				// echoes signed headers in signature errors.
-				attrs = append(attrs, "error_type", awsErrorType(sdkErrorResponse(err)))
+				if apiErr, ok := errors.AsType[*providerError](redactBedrockError(err)); ok {
+					attrs = append(attrs, "error_type", apiErr.Type, "request_id", apiErr.RequestID)
+					if isBedrockAccessDenied(apiErr) {
+						attrs = append(attrs, "error", apiErr.Message)
+					}
+				}
 			}
 			slog.Warn("provider rejected credential, falling through", attrs...)
 			return llm.Decision{}, false, llm.FallthroughKindCredentialUnavailable, string(keystore.ReasonProviderAuth), source, res.Usage, nil
@@ -700,10 +702,20 @@ func awsErrorType(resp *http.Response) string {
 	return name
 }
 
-// redactBedrockError is redactProviderError for auth.type=bedrock. AWS
-// puts the error type and request ID in headers, and neither SDK parses
-// its body: {"message":"..."} when AWS rejects the request, possibly
-// {"error":{"type":"...","message":"..."}} from Chat Completions.
+// isBedrockAccessDenied reports whether Bedrock verified the signature
+// and then refused access to the model. Only then may the message of a
+// 401 or 403 be logged: it tells a missing IAM permission from a model
+// that the account cannot use. In signature errors, AWS echoes the
+// signed headers, including the session token.
+func isBedrockAccessDenied(e *providerError) bool {
+	return e.Status == http.StatusForbidden &&
+		(e.Type == "AccessDeniedException" || e.Type == "permission_denied_error")
+}
+
+// redactBedrockError is redactProviderError for auth.type=bedrock.
+// InvokeModel sends the error type in a header and {"message":"..."} as
+// the body, which the Anthropic SDK does not parse. Chat Completions
+// sends {"error":{"type":"...","message":"..."}} without the header.
 func redactBedrockError(err error) error {
 	resp := sdkErrorResponse(err)
 	if resp == nil {

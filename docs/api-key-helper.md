@@ -146,7 +146,7 @@ ant auth login --profile ccgate         # opens a browser, writes ~/.config/anth
 }
 ```
 
-The model must support [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html), and the identity needs `bedrock:InvokeModel` on the model and on any inference profile and destination models. The model's card in the AWS documentation lists its IDs, regions and further requirements. Each classification makes a billable request.
+The model must support [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html), and the identity needs `bedrock:InvokeModel` on the model and on any inference profile and destination models. The model's card in the AWS documentation lists its IDs, regions and further requirements. On Bedrock, gpt-oss needs `reasoning_effort: 'low'` or higher. Each classification makes a billable request.
 
 **Credentials** come from the AWS profile in `auth.profile`. It takes precedence over `AWS_PROFILE` and over credentials in the environment, which the hook inherits from the tool that runs it. Without it, the [AWS SDK credential chain](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html) applies: environment credentials, `AWS_PROFILE`, web identity, and container or instance roles. For a profile that uses IAM Identity Center, run `aws sso login --profile <name>` beforehand. Unset `AWS_BEARER_TOKEN_BEDROCK`, which would replace the AWS identity. `provider.timeout_ms` covers credential resolution as well as the request.
 
@@ -286,7 +286,7 @@ To opt out of caching, return JSON without `expires_at` (or plain string) and th
    - `bearer_token_set`: unset `AWS_BEARER_TOKEN_BEDROCK`.
    - `timeout`: resolution took longer than `provider.timeout_ms`.
 
-   `provider_auth` means that Bedrock refused the request. Its `error_type` field carries the AWS error name, such as `AccessDeniedException` for a missing permission.
+   `provider_auth` means that Bedrock refused the request. For `AccessDeniedException` and `permission_denied_error`, the `error` field carries the reason, such as a missing IAM permission or a model that the account cannot use. Other errors log only `error_type` and `request_id`.
 9. After any `ant auth login`, confirm `<config_dir>/active_config` with `ant auth status`. If Claude Code starts using an unexpected profile, either `rm <config_dir>/active_config` (clears the pointer) or `ant profile activate <previous-profile>`.
 
 The full reason list is in [docs/configuration.md](configuration.md#reason-values-for-credential_unavailable).

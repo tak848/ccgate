@@ -254,6 +254,10 @@ func TestBedrockErrorReason(t *testing.T) {
 	const (
 		message = "The provided model identifier is invalid."
 		awsBody = `{"message":"` + message + `"}`
+		denied  = "the model is not available for this account"
+		// AWS echoes the signed headers when the signature is wrong.
+		token     = "SESSION-TOKEN"
+		signature = `The Canonical String should have been 'x-amz-security-token:` + token + `'`
 	)
 	for name, tc := range map[string]struct {
 		provider  string
@@ -272,13 +276,21 @@ func TestBedrockErrorReason(t *testing.T) {
 			provider: "openai", model: testGPTModel, status: 400, body: `{"error":{"type":"invalid_request_error","message":"` + message + `"}}`,
 			wantErr: []string{"bedrock API error (status 400)", "type=invalid_request_error: " + message, "req-123"},
 		},
-		"a denied role logs only the exception name on InvokeModel": {
-			provider: "anthropic", model: testClaudeModel, status: 403, errorType: "AccessDeniedException", body: awsBody,
-			wantLog: []string{"status=403", "error_type=AccessDeniedException"},
+		"InvokeModel denies access": {
+			provider: "anthropic", model: testClaudeModel, status: 403, errorType: "AccessDeniedException:http://internal.amazon.com/", body: `{"message":"` + denied + `"}`,
+			wantLog: []string{"status=403", "error_type=AccessDeniedException", "request_id=req-123", denied},
 		},
-		"a denied role logs only the exception name on Chat Completions": {
-			provider: "openai", model: testGPTModel, status: 403, errorType: "AccessDeniedException", body: awsBody,
-			wantLog: []string{"status=403", "error_type=AccessDeniedException"},
+		"Chat Completions denies access": {
+			provider: "openai", model: testGPTModel, status: 403, body: `{"error":{"type":"permission_denied_error","message":"` + denied + `"}}`,
+			wantLog: []string{"status=403", "error_type=permission_denied_error", "request_id=req-123", denied},
+		},
+		"InvokeModel rejects the signature": {
+			provider: "anthropic", model: testClaudeModel, status: 403, errorType: "InvalidSignatureException", body: `{"message":"` + signature + `"}`,
+			wantLog: []string{"status=403", "error_type=InvalidSignatureException", "request_id=req-123"},
+		},
+		"Chat Completions rejects the signature": {
+			provider: "openai", model: testGPTModel, status: 401, body: `{"error":{"type":"permission_denied_error","message":"` + signature + `"}}`,
+			wantLog: []string{"status=401", "request_id=req-123"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -310,8 +322,8 @@ func TestBedrockErrorReason(t *testing.T) {
 					t.Errorf("log = %q, want substring %q", logs.String(), want)
 				}
 			}
-			if strings.Contains(logs.String(), message) {
-				t.Errorf("log = %q, must not contain the response message", logs.String())
+			if strings.Contains(logs.String(), token) {
+				t.Errorf("log = %q, must not contain the session token", logs.String())
 			}
 		})
 	}
