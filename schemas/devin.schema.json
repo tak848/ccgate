@@ -15,6 +15,9 @@
         "model": {
           "type": "string"
         },
+        "aws_region": {
+          "type": "string"
+        },
         "base_url": {
           "type": "string"
         },

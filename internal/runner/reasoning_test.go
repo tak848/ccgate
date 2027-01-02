@@ -6,6 +6,7 @@ import (
 	"github.com/tak848/ccgate/internal/config"
 	"github.com/tak848/ccgate/internal/llm"
 	"github.com/tak848/ccgate/internal/llm/anthropic"
+	"github.com/tak848/ccgate/internal/llm/bedrock"
 	"github.com/tak848/ccgate/internal/llm/gemini"
 	"github.com/tak848/ccgate/internal/llm/openai"
 )
@@ -25,6 +26,8 @@ func TestNewProviderClientCarriesReasoningEffort(t *testing.T) {
 		"openai gets the default":     {provider: "openai", want: config.DefaultReasoningEffort},
 		"gemini gets the default":     {provider: "gemini", want: config.DefaultReasoningEffort},
 		"anthropic gets the default":  {provider: "anthropic", want: config.DefaultReasoningEffort},
+		"bedrock gets the default":    {provider: "bedrock", want: config.DefaultReasoningEffort},
+		"the opt-out reaches bedrock": {provider: "bedrock", effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
 		"openai gets an explicit set": {provider: "openai", effort: new(llm.ReasoningEffortLow), want: llm.ReasoningEffortLow},
 		"the opt-out reaches openai":  {provider: "openai", effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
 		"the opt-out reaches gemini":  {provider: "gemini", effort: new(llm.ReasoningEffortOff), want: llm.ReasoningEffortOff},
@@ -43,6 +46,8 @@ func TestNewProviderClientCarriesReasoningEffort(t *testing.T) {
 			case *gemini.Client:
 				got = c.ReasoningEffort
 			case *anthropic.Client:
+				got = c.ReasoningEffort
+			case *bedrock.Client:
 				got = c.ReasoningEffort
 			default:
 				t.Fatalf("unexpected client type %T", cli)

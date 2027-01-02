@@ -242,6 +242,8 @@ provider と hook の登録が済んでから、自分の `allow` / `deny` / `ap
 
 ## Provider と credential
 
+AWS プロファイルや IAM ロールで Claude を使う場合は、[Amazon Bedrock の設定](providers.md#amazon-bedrock)を参照してください。プロキシや API キーは不要です。
+
 `provider.name` (+ 必要なら `model`) を任意の layer で書き換えると provider を切り替えられます:
 
 ```jsonnet

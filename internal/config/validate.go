@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/tak848/ccgate/internal/llm/bedrock"
 )
 
 // Validate checks Config invariants. Returns an error describing all violations.
@@ -14,6 +16,22 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Provider.Model) == "" {
 		errs = append(errs, fmt.Errorf("provider.model must not be empty"))
+	}
+	if strings.EqualFold(c.Provider.Name, "bedrock") {
+		if c.Provider.Auth != nil {
+			errs = append(errs, errors.New("bedrock uses the AWS credential chain, remove provider.auth"))
+		}
+		if strings.TrimSpace(c.Provider.BaseURL) != "" {
+			errs = append(errs, errors.New("bedrock derives the endpoint from its region, remove provider.base_url"))
+		}
+		if !bedrock.ValidModel(c.Provider.Model) {
+			errs = append(errs, errors.New("provider.model must be a Bedrock Claude model ID or inference profile"))
+		}
+		if c.Provider.AWSRegion != "" && !bedrock.ValidRegion(c.Provider.AWSRegion) {
+			errs = append(errs, errors.New("invalid provider.aws_region"))
+		}
+	} else if c.Provider.AWSRegion != "" {
+		errs = append(errs, errors.New("provider.aws_region is only supported for bedrock"))
 	}
 	if c.Provider.TimeoutMS != nil && *c.Provider.TimeoutMS < 0 {
 		errs = append(errs, fmt.Errorf("provider.timeout_ms must not be negative, got %d", *c.Provider.TimeoutMS))

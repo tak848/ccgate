@@ -182,6 +182,9 @@ func (c Config) ShouldIncludeRecentTranscriptInPrompt() bool {
 type ProviderConfig struct {
 	Name  string `json:"name"`
 	Model string `json:"model"`
+	// AWSRegion selects the Bedrock Runtime endpoint and signing region.
+	// Empty uses the AWS SDK's region resolution.
+	AWSRegion string `json:"aws_region,omitempty"`
 	// BaseURL is passed verbatim to the underlying SDK's WithBaseURL.
 	// ccgate does NOT normalize the path — each SDK has its own
 	// convention for what the base URL should include:
@@ -756,7 +759,7 @@ func mergeConfigJSON(data string, cfg *Config) error {
 		return fmt.Errorf("unmarshal config: %w", err)
 	}
 
-	// `provider` is a tightly-coupled block: name / model / base_url /
+	// `provider` is a tightly-coupled block: name / model / aws_region / base_url /
 	// timeout_ms / auth describe one provider together, and per-field
 	// merge across layers produces incoherent combinations (e.g. a
 	// higher layer switching `name` while a lower layer's `base_url`

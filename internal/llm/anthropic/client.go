@@ -113,6 +113,20 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		defer cancel()
 	}
 
+	endpointOpts, err := c.endpointOptions()
+	if err != nil {
+		return llm.Result{}, err
+	}
+	return decide(ctx, p, c.ReasoningEffort, false, endpointOpts...)
+}
+
+// DecideOnBedrock shares Claude's schema and reasoning settings. The caller
+// supplies the AWS endpoint, credentials and deadline.
+func DecideOnBedrock(ctx context.Context, p llm.Prompt, reasoningEffort string, opts ...option.RequestOption) (llm.Result, error) {
+	return decide(ctx, p, reasoningEffort, true, opts...)
+}
+
+func decide(ctx context.Context, p llm.Prompt, reasoningEffort string, bedrock bool, endpointOpts ...option.RequestOption) (llm.Result, error) {
 	// WithoutEnvironmentDefaults is unconditional: ccgate always resolves
 	// its own credential (exec/file via keystore, profile via the SDK
 	// loader, or a *_API_KEY env var it reads itself), so the SDK must
@@ -130,10 +144,6 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		option.WithMaxRetries(maxRetries),
 		option.WithoutEnvironmentDefaults(),
 	}
-	endpointOpts, err := c.endpointOptions()
-	if err != nil {
-		return llm.Result{}, err
-	}
 	client := anthropicsdk.NewClient(append(opts, endpointOpts...)...)
 
 	// The SDK's Schema field is map[string]any, whose keys the encoder
@@ -145,7 +155,7 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 		return llm.Result{}, fmt.Errorf("generate output schema: %w", err)
 	}
 
-	thinking, effort := reasoningParams(c.ReasoningEffort)
+	thinking, effort := reasoningParams(reasoningEffort)
 
 	// No Temperature: claude-sonnet-5 rejects the field outright
 	// ("`temperature` is deprecated for this model"), so no value is
@@ -175,6 +185,13 @@ func (c *Client) Decide(ctx context.Context, p llm.Prompt) (llm.Result, error) {
 	usage := &llm.Usage{
 		InputTokens:  message.Usage.InputTokens,
 		OutputTokens: message.Usage.OutputTokens,
+	}
+
+	// The classifier requests neither tools nor stop sequences. Only a
+	// completed assistant turn can supply the structured decision.
+	if bedrock && (message.Type != "message" || message.Role != "assistant" || message.StopReason != anthropicsdk.StopReasonEndTurn) {
+		slog.Warn("bedrock response did not complete an assistant turn")
+		return llm.Result{Usage: usage, Unusable: true}, nil
 	}
 
 	if message.StopReason == anthropicsdk.StopReasonMaxTokens || message.StopReason == anthropicsdk.StopReasonRefusal {

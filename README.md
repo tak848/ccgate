@@ -244,6 +244,8 @@ The full guide — rule-writing patterns per target (`append_allow`, `append_den
 
 ## Providers and credentials
 
+For Claude with an AWS profile or IAM role, use the [Amazon Bedrock configuration](docs/providers.md#amazon-bedrock). No provider API key or proxy is required.
+
 Switch providers by setting `provider.name` (and `provider.model` if needed) in any layer:
 
 ```jsonnet
