@@ -162,7 +162,7 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
 }
 ```
 
-`tool_input` には `command` / `file_path` / `path` / `pattern` が入ります。MCP ツールと、これらのフィールドが無いツールでは、`arguments` に全引数を 1 行の JSON で記録します。200 文字を超える文字列は短くし、引数名に `password` / `token` / `secret` などの語を含む文字列は `[REDACTED]` に置き換えます。それ以外の引数に入った秘密情報はそのまま記録されるので、何も記録したくない場合は `metrics_disabled: true` を設定します。
+`tool_input` には `command` / `file_path` / `path` / `pattern` が入ります。MCP ツールと、これらのフィールドが無いツールでは、`arguments` に全引数を 1 行の JSON で記録します。200 文字を超える文字列は短くし、名前に `password` / `token` / `secret` などの語を含む引数の文字列は `[REDACTED]` に置き換えます。それ以外の引数に入った秘密情報はそのまま記録されるので、何も記録したくない場合は `metrics_disabled: true` を設定します。
 
 `ft_kind` は LLM (またはランタイム) が fallthrough を返したときに埋まり、どの fallback path が発火したかを示します (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`)。`forced=true` は `fallthrough_strategy` が LLM `fallthrough` を `decision` に promote したことを意味します。
 
