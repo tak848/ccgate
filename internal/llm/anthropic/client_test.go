@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -588,5 +589,56 @@ func TestDecideRequestShape(t *testing.T) {
 				t.Errorf("output_config.effort = %v, want %q", gotEffort, tc.wantEffort)
 			}
 		})
+	}
+}
+
+// TestDecideUsesThePromptCache checks that the breakpoints reach the API,
+// which accepts four, and that cached tokens are counted as input.
+func TestDecideUsesThePromptCache(t *testing.T) {
+	t.Parallel()
+
+	type block struct {
+		Text         string         `json:"text"`
+		CacheControl map[string]any `json:"cache_control"`
+	}
+	var got struct {
+		System   []block `json:"system"`
+		Messages []struct {
+			Content []block `json:"content"`
+		} `json:"messages"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-test", "stop_reason": "end_turn",
+			"content": []map[string]any{{"type": "text", "text": `{"behavior":"allow"}`}},
+			"usage":   map[string]any{"input_tokens": 10, "cache_read_input_tokens": 200, "cache_creation_input_tokens": 3000, "output_tokens": 5},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	res, err := (&Client{APIKey: "test", BaseURL: srv.URL}).Decide(t.Context(), llm.Prompt{
+		System:       "rules",
+		Conversation: []llm.Block{{Text: "old", CacheBreakpoint: true}, {Text: "new"}},
+		User:         "payload",
+	})
+	if err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	if want := (llm.Usage{InputTokens: 3210, CachedInputTokens: 200, OutputTokens: 5}); *res.Usage != want {
+		t.Errorf("usage = %+v, want %+v", *res.Usage, want)
+	}
+	if len(got.System) != 1 || len(got.Messages) != 1 {
+		t.Fatalf("request = %+v, want one system block and one message", got)
+	}
+	cached := map[string]bool{}
+	for _, b := range append(got.System, got.Messages[0].Content...) {
+		cached[b.Text] = b.CacheControl != nil
+	}
+	if want := map[string]bool{"rules": true, "old": true, "new": false, "payload": false}; !reflect.DeepEqual(cached, want) {
+		t.Errorf("cached blocks = %v, want %v", cached, want)
 	}
 }

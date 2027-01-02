@@ -1,39 +1,22 @@
 package claude
 
 import (
+	"bufio"
 	"bytes"
-	"encoding/json"
+	"cmp"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
+
+	"github.com/tak848/ccgate/internal/prompt"
 )
 
-// recentTranscript holds recent user messages and tool operations from the session transcript.
-type recentTranscript struct {
-	UserMessages    []string `json:"user_messages,omitempty"`
-	RecentToolCalls []string `json:"recent_tool_calls,omitempty"`
-}
-
-func (t recentTranscript) empty() bool {
-	return len(t.UserMessages) == 0 && len(t.RecentToolCalls) == 0
-}
-
-const (
-	maxUserMessages   = 3
-	maxToolCalls      = 5
-	maxUserMessageLen = 200
-
-	// The tail window starts at initialTailBytes and grows by
-	// tailGrowthFactor until it holds maxUserMessages user messages,
-	// covers the whole file, or reaches maxTailBytes. Tool results make
-	// up most of a transcript, so the user's recent messages are often
-	// further back than the first window.
-	initialTailBytes = 64 * 1024
-	tailGrowthFactor = 4
-	maxTailBytes     = 4 * 1024 * 1024
-)
+const transcriptReadBuffer = 1024 * 1024
 
 // interruptMarkerPrefix starts the text block Claude Code writes as a
 // user turn when the user interrupts a response or a tool call. It
@@ -51,6 +34,9 @@ var harnessTags = []string{
 	"<local-command-stdout>",
 	"<local-command-stderr>",
 	"<local-command-caveat>",
+	"<bash-input>",
+	"<bash-stdout>",
+	"<bash-stderr>",
 	"<task-notification>",
 }
 
@@ -63,11 +49,34 @@ func hasHarnessTag(text string) bool {
 	return false
 }
 
+// slashCommand matches the parts of a slash command that the user typed.
+var slashCommand = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>(?:.*?<command-args>(.*?)</command-args>)?`)
+
+const (
+	toolAskUserQuestion = "AskUserQuestion"
+	toolExitPlanMode    = "ExitPlanMode"
+	mcpToolPrefix       = "mcp__"
+
+	// Claude Code writes these as the result of a tool call.
+	planApprovedPrefix = "User has approved your plan"
+	rejectedPrefix     = "The user doesn't want to proceed with this tool use."
+	rejectedFeedback   = "the user said:"
+)
+
+// originHuman is the origin.kind of a message the user typed. Messages
+// from background tasks and from other agents have other kinds.
+const originHuman = "human"
+
+type origin struct {
+	Kind string `json:"kind"`
+}
+
 // transcriptEntry is the part of a Claude Code transcript JSONL line
 // the loader reads. Tool calls are tool_use blocks inside assistant
 // lines. User lines carry either a plain string or an array of blocks:
 // tool_result blocks, plus a text block when the user typed feedback
-// while answering a permission prompt.
+// while answering a permission prompt. A message the user typed while
+// Claude was working is an attachment line.
 type transcriptEntry struct {
 	Type string `json:"type"`
 	// IsMeta marks lines Claude Code generated itself (skill bodies,
@@ -76,88 +85,202 @@ type transcriptEntry struct {
 	// IsSidechain marks subagent lines, whose user turns are prompts
 	// written by the parent agent rather than by the user.
 	IsSidechain bool `json:"isSidechain"`
-	Message     struct {
-		Content json.RawMessage `json:"content"`
+	// IsCompactSummary marks the summary of an earlier part of the
+	// conversation. Claude wrote it, though it is stored as a user turn.
+	IsCompactSummary bool    `json:"isCompactSummary"`
+	Origin           *origin `json:"origin"`
+	Message          struct {
+		Content jsontext.Value `json:"content"`
 	} `json:"message"`
+	Attachment struct {
+		Type   string         `json:"type"`
+		Prompt jsontext.Value `json:"prompt"`
+		Origin *origin        `json:"origin"`
+	} `json:"attachment"`
 }
 
 type contentBlock struct {
 	Type string `json:"type"`
+	// text
 	Text string `json:"text"`
-	Name string `json:"name"`
+	// tool_use
+	ID    string         `json:"id"`
+	Name  string         `json:"name"`
+	Input jsontext.Value `json:"input"`
+	// tool_result
+	ToolUseID string         `json:"tool_use_id"`
+	IsError   bool           `json:"is_error"`
+	Content   jsontext.Value `json:"content"`
 }
 
-// loadRecentTranscript reads the tail of the transcript JSONL and extracts
-// the most recent user messages and tool call names.
-func loadRecentTranscript(path string) (recentTranscript, error) {
+// loadConversation reads what the user said and which tools Claude
+// called from the whole transcript. An approval can be far from the end,
+// because tool results make up most of a transcript.
+func loadConversation(path string) ([]prompt.ConversationEntry, error) {
 	if path == "" {
-		return recentTranscript{}, nil
+		return nil, nil
 	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open transcript: %w", err)
+	}
+	defer func() { _ = f.Close() }()
 
-	for window := int64(initialTailBytes); ; window *= tailGrowthFactor {
-		window = min(window, maxTailBytes)
-		data, wholeFile, err := readTail(path, window)
+	p := transcriptParser{calls: map[string]prompt.ConversationEntry{}}
+	r := bufio.NewReaderSize(f, transcriptReadBuffer)
+	for {
+		line, err := readLine(r)
+		p.add(line)
+		if errors.Is(err, io.EOF) {
+			return p.entries, nil
+		}
 		if err != nil {
-			return recentTranscript{}, fmt.Errorf("read transcript %s: %w", path, err)
-		}
-		result := parseTranscript(data)
-		if len(result.UserMessages) >= maxUserMessages || wholeFile || window >= maxTailBytes {
-			return result, nil
+			return nil, fmt.Errorf("read transcript: %w", err)
 		}
 	}
 }
 
-// parseTranscript extracts the latest user messages and tool call
-// names from complete JSONL lines.
-func parseTranscript(data []byte) recentTranscript {
-	var result recentTranscript
-	for line := range bytes.SplitSeq(data, []byte("\n")) {
-		var entry transcriptEntry
-		if err := json.Unmarshal(line, &entry); err != nil {
-			continue
-		}
-		if entry.IsMeta || entry.IsSidechain {
-			continue
-		}
-
-		// Dispatch on the line type, not message.role: other line types
-		// (e.g. api-request-blob, a copy of an API request) also carry a
-		// message with a role, and would duplicate or invent turns.
-		text, blocks := parseContent(entry.Message.Content)
-		switch entry.Type {
-		case "user":
-			if msg := userText(text, blocks); msg != "" {
-				result.UserMessages = appendLatest(result.UserMessages, truncate(msg, maxUserMessageLen), maxUserMessages)
-			}
-		case "assistant":
-			for _, b := range blocks {
-				if b.Type == "tool_use" && b.Name != "" {
-					result.RecentToolCalls = appendLatest(result.RecentToolCalls, b.Name, maxToolCalls)
-				}
-			}
-		}
+// readLine returns the next line. It is valid until the next call.
+func readLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, err
 	}
-	return result
+	long := bytes.Clone(line)
+	rest, err := r.ReadBytes('\n')
+	return append(long, rest...), err
 }
 
-// parseContent decodes message.content, which is either a plain string
-// or an array of content blocks. Any other shape yields nothing, the
-// same way an unparsable line is skipped: the transcript is best-effort
-// context.
-func parseContent(raw json.RawMessage) (string, []contentBlock) {
-	if len(raw) == 0 {
-		return "", nil
+type transcriptParser struct {
+	entries []prompt.ConversationEntry
+	// calls holds the tool calls by ID, to tell which tool a result is from.
+	calls map[string]prompt.ConversationEntry
+}
+
+// add reads one JSONL line. Lines of an unknown shape are skipped: the
+// transcript is best-effort context.
+func (p *transcriptParser) add(line []byte) {
+	var e transcriptEntry
+	if err := unmarshal(line, &e); err != nil || e.IsMeta || e.IsSidechain || e.IsCompactSummary {
+		return
 	}
-	switch raw[0] {
+	// Dispatch on the line type, not message.role: other line types
+	// (e.g. api-request-blob, a copy of an API request) also carry a
+	// message with a role, and would duplicate or invent turns.
+	switch e.Type {
+	case "user":
+		_, blocks := parseContent(e.Message.Content)
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				p.addResult(b)
+			}
+		}
+		p.addUserText(contentText(e.Message.Content), e.Origin)
+	case "attachment":
+		if e.Attachment.Type == "queued_command" && e.Attachment.Origin != nil {
+			p.addUserText(contentText(e.Attachment.Prompt), e.Attachment.Origin)
+		}
+	case "assistant":
+		_, blocks := parseContent(e.Message.Content)
+		for _, b := range blocks {
+			if b.Type == "tool_use" && b.Name != "" {
+				p.addCall(b)
+			}
+		}
+	}
+}
+
+func (p *transcriptParser) addCall(b contentBlock) {
+	call := prompt.ConversationEntry{Tool: b.Name, Input: toolInput(b.Input)}
+	p.calls[b.ID] = call
+	// The answer repeats the question, and the approval repeats the plan.
+	if b.Name != toolAskUserQuestion && b.Name != toolExitPlanMode {
+		p.entries = append(p.entries, call)
+	}
+}
+
+// addResult keeps the results in which Claude Code reports what the user
+// decided. The text alone does not show that, because a command or an MCP
+// server can print the same words. It has to answer a call whose result
+// is written by Claude Code.
+func (p *transcriptParser) addResult(b contentBlock) {
+	call, ok := p.calls[b.ToolUseID]
+	if !ok {
+		return
+	}
+	text := contentText(b.Content)
+	switch {
+	case b.IsError:
+		if strings.HasPrefix(text, rejectedPrefix) && !strings.HasPrefix(call.Tool, mcpToolPrefix) {
+			_, said, _ := strings.Cut(text, rejectedFeedback)
+			p.entries = append(p.entries, prompt.ConversationEntry{UserRejected: call.Tool, Input: call.Input, UserSaid: strings.TrimSpace(said)})
+		}
+	case call.Tool == toolAskUserQuestion:
+		p.entries = append(p.entries, prompt.ConversationEntry{UserAnswer: text})
+	case call.Tool == toolExitPlanMode && strings.HasPrefix(text, planApprovedPrefix):
+		p.entries = append(p.entries, prompt.ConversationEntry{UserApprovedPlan: text})
+	}
+}
+
+// addUserText keeps the text if the user typed it. Lines without an
+// origin are judged by their text.
+func (p *transcriptParser) addUserText(text string, from *origin) {
+	text = strings.TrimSpace(text)
+	if from != nil && from.Kind != originHuman {
+		return
+	}
+	if from != nil {
+		if m := slashCommand.FindStringSubmatch(text); m != nil && hasHarnessTag(text) {
+			text = strings.TrimSpace(m[1] + " " + m[2])
+		}
+	}
+	if text == "" || strings.HasPrefix(text, interruptMarkerPrefix) || hasHarnessTag(text) {
+		return
+	}
+	p.entries = append(p.entries, prompt.ConversationEntry{User: text})
+}
+
+// toolInput returns what identifies the call: the command or the file for
+// the tools that have one, and the whole input for the others.
+func toolInput(raw jsontext.Value) string {
+	var known struct {
+		Command  string `json:"command"`
+		FilePath string `json:"file_path"`
+	}
+	if err := unmarshal(raw, &known); err != nil {
+		return string(raw)
+	}
+	return cmp.Or(known.Command, known.FilePath, string(raw))
+}
+
+// contentText returns the plain string or the text blocks of a content.
+func contentText(raw jsontext.Value) string {
+	text, blocks := parseContent(raw)
+	if text != "" {
+		return text
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// parseContent decodes a content, which is either a plain string or an
+// array of content blocks. Any other shape yields nothing.
+func parseContent(raw jsontext.Value) (string, []contentBlock) {
+	switch raw.Kind() {
 	case '"':
 		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
+		if err := unmarshal(raw, &s); err != nil {
 			return "", nil
 		}
 		return s, nil
 	case '[':
 		var blocks []contentBlock
-		if err := json.Unmarshal(raw, &blocks); err != nil {
+		if err := unmarshal(raw, &blocks); err != nil {
 			return "", nil
 		}
 		return "", blocks
@@ -165,78 +288,6 @@ func parseContent(raw json.RawMessage) (string, []contentBlock) {
 	return "", nil
 }
 
-// userText returns what the user typed in one user line, or "" when
-// the line carries nothing the user wrote (tool results only, an
-// interrupt marker, or harness-injected text).
-func userText(text string, blocks []contentBlock) string {
-	if text == "" {
-		var parts []string
-		for _, b := range blocks {
-			if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-				parts = append(parts, b.Text)
-			}
-		}
-		text = strings.Join(parts, "\n")
-	}
-	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, interruptMarkerPrefix) || hasHarnessTag(text) {
-		return ""
-	}
-	return text
-}
-
-// appendLatest appends v and keeps only the last n values.
-func appendLatest(values []string, v string, n int) []string {
-	values = append(values, v)
-	if len(values) > n {
-		values = values[len(values)-n:]
-	}
-	return values
-}
-
-// readTail returns the last n bytes of the file, minus the partial
-// line it starts in, and whether that covers the whole file.
-func readTail(path string, n int64) ([]byte, bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false, err
-	}
-
-	size := info.Size()
-	offset := max(size-n, 0)
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, false, err
-	}
-
-	buf := make([]byte, size-offset)
-	nr, err := io.ReadFull(f, buf)
-	// The transcript can shrink between Stat and Read; keep whatever
-	// was read.
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, false, err
-	}
-	data := buf[:nr]
-
-	if offset > 0 {
-		if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
-			data = data[idx+1:]
-		}
-	}
-	return data, offset == 0, nil
-}
-
-// truncate cuts s to maxLen runes so multi-byte text (e.g. Japanese)
-// is never split in the middle of a character.
-func truncate(s string, maxLen int) string {
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	return string(runes[:maxLen]) + "..."
+func unmarshal(data []byte, v any) error {
+	return json.Unmarshal(data, v, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 }

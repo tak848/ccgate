@@ -35,7 +35,11 @@ func TestBuildEscapesPayloadTags(t *testing.T) {
 			}
 			payload := strings.TrimSpace(buf.String())
 
-			user := Build(Args{UserPayload: payload}).User
+			p, err := Build(Args{UserPayload: payload})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			user := p.User
 			for _, tag := range []string{payloadOpenTag, payloadCloseTag} {
 				if n := strings.Count(user, tag); n != 1 {
 					t.Fatalf("user message contains %d %q, want exactly 1:\n%s", n, tag, user)

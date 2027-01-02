@@ -67,7 +67,7 @@ If you want repo-wide policy that everyone gets, ship it in your own fork's embe
 | `fallthrough_strategy`   | `"ask"` / `"allow"` / `"deny"`    | `"ask"`                                                                       | How to resolve LLM uncertainty (`fallthrough`). See [fallthrough_strategy](#fallthrough_strategy----choosing-what-to-do-on-llm-uncertainty). |
 | `disable_load_main_worktree_local_config` | bool | `false`                                                                       | In a linked git worktree, skip the main worktree's `ccgate.local.jsonnet`. See [Where ccgate looks for config](#where-ccgate-looks-for-config). |
 | `include_settings_permissions_in_prompt` | bool | `true`                                                                        | Claude only: include static permissions from Claude Code settings as LLM context. |
-| `include_recent_transcript_in_prompt` | bool | `true`                                                                        | Claude only: include recent transcript context loaded from `transcript_path`. When false, prompt rules do not use recent transcript for explicit-user-intent escalation. |
+| `include_recent_transcript_in_prompt` | bool | `true`                                                                        | Claude only: give the LLM the [conversation](claude-code.md#how-the-conversation-is-used) (what you said and which tools Claude called). When `false`, whether you asked for an operation plays no part in the decision. |
 | `allow`                  | string[]                          | embedded list (inspect with `ccgate <target> init`)                            | Allow guidance rules. **Replaces** the value carried over from earlier layers when set.                |
 | `deny`                   | string[]                          | embedded list (inspect with `ccgate <target> init`)                            | Deny guidance rules (mandatory). Supports inline `deny_message:` hints. Same replace semantics as `allow`. |
 | `environment`            | string[]                          | embedded list (inspect with `ccgate <target> init`)                            | Context strings passed to the LLM (trust level, policies, etc.). Same replace semantics as `allow`.    |
@@ -101,6 +101,7 @@ Only LLM-driven uncertainty is affected. The runtime-mode fallthroughs continue 
 - Claude `permission_mode == "bypassPermissions"` or `"dontAsk"`
 - `tool_name` in `{ExitPlanMode, AskUserQuestion}` (Claude) or `{exit_plan_mode, ask_user_question}` (Devin) — user-interaction tools
 - The request writes to one of ccgate's [own files](#writes-that-always-go-to-you) (`protected_file`)
+- The LLM allowed the request because you asked for it, but what it quoted is not in what you said (`unverified_request`)
 
 This is intentional: `allow` is meant to keep autonomous runs moving when the LLM hesitated, not to silently auto-approve a request the LLM never actually classified.
 
@@ -167,6 +168,7 @@ ccgate devin  metrics --days 7         # same shape, devin side
   "deny_msg": "",
   "model": "claude-haiku-5-5",
   "in_tok": 4321,
+  "cached_in_tok": 3900,
   "out_tok": 87,
   "elapsed_ms": 612,
   "error": "",
@@ -176,7 +178,7 @@ ccgate devin  metrics --days 7         # same shape, devin side
 }
 ```
 
-`ft_kind` is filled when the LLM returned (or the runtime forced) a fallthrough; the value tells you which fallback path fired (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`). `forced=true` means `fallthrough_strategy` promoted an LLM `fallthrough` into the recorded `decision`.
+`ft_kind` is filled when the LLM returned (or the runtime forced) a fallthrough; the value tells you which fallback path fired (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`, `protected_file`, `unverified_request`). `forced=true` means `fallthrough_strategy` promoted an LLM `fallthrough` into the recorded `decision`.
 
 `credential_source` is set only when `ft_kind=credential_unavailable`. It carries the credential stage that produced (or failed to produce) the credential — `exec` / `file` / `cache` / `lock` (matching the keystore-managed `auth.type=exec` / `auth.type=file` paths) plus `profile` (Anthropic-only `auth.type=profile`, which delegates resolution to anthropic-sdk-go and never touches the keystore) and `aws` (`auth.type=bedrock`, which delegates resolution to the AWS SDK). The set is open and consumers parsing this field should treat it as a free-form short string and tolerate unknown values rather than enum-validate it.
 

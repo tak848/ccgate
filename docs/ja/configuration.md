@@ -67,7 +67,7 @@ repo 全体に効くポリシーが必要なら、自前 fork の埋込デフォ
 | `fallthrough_strategy`   | `"ask"` / `"allow"` / `"deny"`    | `"ask"`                                                                         | LLM が判定に迷った (`fallthrough`) 際の扱い。[fallthrough_strategy](#fallthrough_strategy----llm-判定迷い時の挙動) 参照。 |
 | `disable_load_main_worktree_local_config` | bool | `false`                                                                         | linked git worktree で main worktree 側の `ccgate.local.jsonnet` を読むのをスキップ。[ccgate が config を探す場所](#ccgate-が-config-を探す場所) 参照。 |
 | `include_settings_permissions_in_prompt` | bool | `true`                                                                          | Claude のみ: Claude Code settings の static permissions を LLM context に含める。                         |
-| `include_recent_transcript_in_prompt` | bool | `true`                                                                          | Claude のみ: `transcript_path` から読み込んだ recent transcript context を含める。`false` では recent transcript による明示的 user intent escalation を使わない prompt rule になります。 |
+| `include_recent_transcript_in_prompt` | bool | `true`                                                                          | Claude のみ: [会話](claude-code.md#会話の使われ方) (ユーザーの発言と Claude の tool 呼び出し) を LLM に渡す。`false` にすると、ユーザーが依頼したかどうかを判定に使わない。 |
 | `allow`                  | string[]                          | embedded list (`ccgate <target> init` で確認)                                    | 許可ルール。設定すると前の layer から引き継いだ list を **完全置換**。                                     |
 | `deny`                   | string[]                          | embedded list (`ccgate <target> init` で確認)                                    | 拒否ルール (mandatory)。`deny_message:` ヒント対応。`allow` と同じく置換。                                 |
 | `environment`            | string[]                          | embedded list (`ccgate <target> init` で確認)                                    | LLM に渡すコンテキスト (信頼レベル、ポリシー等)。`allow` と同じく置換。                                     |
@@ -101,6 +101,7 @@ LLM は `allow` / `deny` / `fallthrough` のいずれかを返します。`fallt
 - Claude `permission_mode == "bypassPermissions"` または `"dontAsk"`
 - Claude `tool_name` が `{ExitPlanMode, AskUserQuestion}`、Devin `tool_name` が `{exit_plan_mode, ask_user_question}` (ユーザーインタラクション専用 tool)
 - ccgate [自身のファイル](#必ずユーザーに確認する書き込み)への書き込み (`protected_file`)
+- 許可の根拠として LLM が引用した依頼が、ユーザーの発言の中に無い (`unverified_request`)
 
 これは意図的: `allow` は「LLM が躊躇したら自律実行を進める」用途であり、「LLM が判定すらしてないリクエストを silent に通す」用途ではありません。
 
@@ -167,6 +168,7 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
   "deny_msg": "",
   "model": "claude-haiku-5-5",
   "in_tok": 4321,
+  "cached_in_tok": 3900,
   "out_tok": 87,
   "elapsed_ms": 612,
   "error": "",
@@ -176,7 +178,7 @@ ccgate devin  metrics --days 7         # devin 側も同 shape
 }
 ```
 
-`ft_kind` は LLM (またはランタイム) が fallthrough を返したときに埋まり、どの fallback path が発火したかを示します (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`)。`forced=true` は `fallthrough_strategy` が LLM `fallthrough` を `decision` に promote したことを意味します。
+`ft_kind` は LLM (またはランタイム) が fallthrough を返したときに埋まり、どの fallback path が発火したかを示します (`llm`, `api_unusable`, `no_apikey`, `credential_unavailable`, `unknown_provider`, `bypass`, `dontask`, `user_interaction`, `protected_file`, `unverified_request`)。`forced=true` は `fallthrough_strategy` が LLM `fallthrough` を `decision` に promote したことを意味します。
 
 `credential_source` は `ft_kind=credential_unavailable` のときだけ埋まります。credential 解決のどの段階で起きた / 失敗したかを示し、 `exec` / `file` / `cache` / `lock` (keystore 経由の `auth.type=exec` / `auth.type=file`)、 `profile` (Anthropic 専用 `auth.type=profile`、解決は anthropic-sdk-go に委譲し keystore は通らない)、 `aws` (`auth.type=bedrock`、解決は AWS SDK に委譲) を取ります。値の集合は open で、この field を parse する側は固定 enum で validation せず、未知の短い文字列を許容してください。
 

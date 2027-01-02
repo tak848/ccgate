@@ -99,7 +99,7 @@ func DecideWith(ctx context.Context, client openaigo.Client, p llm.Prompt, reaso
 		Model: openaigo.ChatModel(p.Model),
 		Messages: []openaigo.ChatCompletionMessageParamUnion{
 			openaigo.SystemMessage(p.System),
-			openaigo.UserMessage(p.User),
+			openaigo.UserMessage(p.UserMessage()),
 		},
 		ResponseFormat: openaigo.ChatCompletionNewParamsResponseFormatUnion{
 			OfJSONSchema: &openaigo.ResponseFormatJSONSchemaParam{
@@ -122,8 +122,9 @@ func DecideWith(ctx context.Context, client openaigo.Client, p llm.Prompt, reaso
 	}
 
 	usage := &llm.Usage{
-		InputTokens:  message.Usage.PromptTokens,
-		OutputTokens: message.Usage.CompletionTokens,
+		InputTokens:       message.Usage.PromptTokens,
+		CachedInputTokens: message.Usage.PromptTokensDetails.CachedTokens,
+		OutputTokens:      message.Usage.CompletionTokens,
 	}
 
 	if len(message.Choices) == 0 {

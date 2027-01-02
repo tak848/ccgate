@@ -46,7 +46,7 @@ Claude Code は標準 PermissionRequest payload を流します ([upstream hooks
 - `referenced_paths`: `tool_input` から best-effort で抽出した path のリスト。対象 tool は `Read` / `Write` / `Edit` / `MultiEdit` / `Glob` / `Grep` / `Bash` のみ。それ以外の tool (MCP / user-interaction tool) では空。LLM は `tool_input_raw` から raw payload を直接読めます
 - `permission_mode`: `"plan"` のとき system prompt を plan mode rule に切替。`"bypassPermissions"` / `"dontAsk"` は ccgate を fallthrough で短絡
 - `cwd`: git context builder (`gitutil.RepoRoot`, branch, worktree) に渡す。working tree の dirty/clean は渡しません
-- `transcript_path`: デフォルトでは recent-transcript loader が transcript の末尾を読み、直近のユーザーメッセージ 3 件 (各 200 文字まで) と直近の tool 呼び出し 5 件の tool 名を、ユーザー意図 context として LLM に渡す。transcript の大半は tool の結果なので、末尾 64 KiB から読み始め、ユーザーメッセージが 3 件そろうまで最大 4 MiB まで範囲を広げる。Claude Code 自身が書く行 (meta 行、slash command のエコー、コマンド出力、task 通知、中断マーカー) と subagent の行はユーザーメッセージとして数えない。`include_recent_transcript_in_prompt: false` で省略可能
+- `transcript_path`: transcript 全体を読み、ユーザーの発言と Claude の tool 呼び出しを LLM に渡す (後述「会話の使われ方」参照)。`include_recent_transcript_in_prompt: false` で省略可能
 - `permission_suggestions`: LLM に背景情報として転送
 - `settings_permissions`: ccgate が `~/.claude/settings.json` を別途読み、ユーザー定義の static allow / deny パターンを LLM に hint として渡す (whitelist 必須ではない、後述「settings.json パターンが whitelist 要件ではない理由」参照)
 
@@ -88,14 +88,25 @@ allow guidance は plan mode で write 操作を allow に promote しません�
 
 完全に prompt-driven なので hard guarantee なし。
 
-## `recent_transcript` の使われ方
+## 会話の使われ方
 
-`recent_transcript` は transcript JSONL の末尾 (直近のユーザーメッセージ + tool 呼び出し) を持ちます。デフォルトでは含めますが、`include_recent_transcript_in_prompt: false` で省略できます。含めた場合、system prompt は LLM にこう指示:
+ccgate は transcript から 2 つのリストを作り、判定する操作と一緒に LLM へ渡します。
 
-- ユーザーが直近の transcript で当該操作を明示的に依頼していた場合、`deny` より `allow` / `fallthrough` を優先せよ
-- ユーザーの明示依頼は `deny` を `fallthrough` に引き上げられるが、`allow` までは引き上げられない (deny guidance は依然として勝つ)
+| リスト          | 中身                                                                                                             |
+|-----------------|------------------------------------------------------------------------------------------------------------------|
+| `user_messages` | ユーザーの発言、`AskUserQuestion` への回答、承認した plan、拒否した tool 呼び出しとそのときの発言                |
+| `agent_calls`   | Claude が呼び出した tool と、そのコマンド・ファイル・引数 (それぞれ 300 文字まで)                                |
 
-これが LLM に「deny ルールに該当するが、ユーザーが明確に依頼してるので、refuse せず Claude Code の prompt に判断を委ねる」と言わせる唯一の signal です。`include_recent_transcript_in_prompt` が false の場合、ccgate はこの field を省略し、この escalation を使わない prompt rule に切り替えます。
+tool の結果、Claude が書いた文章、subagent とのやり取りは渡しません。
+
+ユーザーが依頼または承認した操作は、deny ルールに該当しても許可するよう LLM に指示しています。依頼として扱うのは、操作の種類と対象が一致するときだけです。たとえば「#12 を merge して」と頼んでも、`gh pr merge 13` は拒否します。あとから「待って」と言えば、依頼は取り消されます。依頼していない操作が deny ルールに該当した場合は拒否し、依頼が無いことを Claude に伝えます。Claude が質問してユーザーが承認すれば、次は許可の対象になります。
+
+依頼がユーザー本人のものかどうかは、LLM の判断だけに頼らず ccgate が照合します。LLM には根拠にした発言を引用させます。その引用がユーザーの発言の中に無ければ許可せず、Claude Code の確認 prompt に任せます (`unverified_request`)。
+
+リストが長くなると、古いものから削ります。上限の目安は `user_messages` が 32,000 token、`agent_calls` が 8,000 token です。約 4,000 token を超える発言は中央を省略します。
+
+> [!NOTE]
+> 会話は設定した provider に送られます。認証情報らしい値は伏せてから送りますが、すべてを見分けられるわけではありません。送りたくない場合は `include_recent_transcript_in_prompt: false` を設定します。その場合、ユーザーが依頼したかどうかは判定に使われません。
 
 ## `settings.json` パターンが whitelist 要件ではない理由
 
@@ -113,7 +124,7 @@ allow guidance は plan mode で write 操作を allow に promote しません�
 |-----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
 | Tool surface                      | `Bash`, `Read`, `Write`, `Edit`, `MultiEdit`, `Glob`, `Grep`, MCP, ユーザー操作 tool (`ExitPlanMode`, `AskUserQuestion`)                  |
 | `permission_mode` の値            | `default` / `acceptEdits` / `plan` / `bypassPermissions` / `dontAsk`。`plan` は system prompt を切替、`bypassPermissions` / `dontAsk` は fallthrough |
-| `recent_transcript`               | デフォルトでは `transcript_path` から読み込み、ユーザー意図 context として LLM に渡す。`include_recent_transcript_in_prompt: false` で省略 (上の「`recent_transcript` の使われ方」参照) |
+| `transcript_path`                 | ユーザーの発言と Claude の tool 呼び出しを読む。`include_recent_transcript_in_prompt: false` で省略 (上の「会話の使われ方」参照) |
 | `settings_permissions`            | hint として LLM に渡す (上の「`settings.json` パターンが whitelist 要件ではない理由」参照)                                                |
 | `permission_suggestions`          | そのまま LLM に転送                                                                                                                       |
 | State path                        | `$XDG_STATE_HOME/ccgate/claude/` (未設定なら `~/.local/state/ccgate/claude/`)                                                              |

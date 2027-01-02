@@ -30,10 +30,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	anthropicsdk "github.com/anthropics/anthropic-sdk-go/v2"
 	openaisdk "github.com/openai/openai-go/v4"
@@ -186,9 +188,8 @@ type runtimeOptions struct {
 	cwdEnv                string
 	encodeOutput          func(eventName string, d llm.Decision) any
 	promptSection         func(cfg config.Config) string
-	hasRecentTranscript   bool
 	loadStaticPermissions func(cwd string) any
-	loadRecentTranscript  func(transcriptPath string) any
+	loadConversation      func(transcriptPath string) []prompt.ConversationEntry
 	hookFiles             func(projectRoot string) []string
 	// protected is set by Run.
 	protected protectedFiles
@@ -249,14 +250,6 @@ func WithPromptSection(fn func(cfg config.Config) string) Option {
 	return func(o *runtimeOptions) { o.promptSection = fn }
 }
 
-// WithHasRecentTranscript declares that the user payload carries a
-// `recent_transcript` field. The decision-rule wording adjusts so
-// the LLM is not told to consult a field that isn't there. Targets
-// that have no equivalent (Codex today) leave this false.
-func WithHasRecentTranscript(has bool) Option {
-	return func(o *runtimeOptions) { o.hasRecentTranscript = has }
-}
-
 // WithStaticPermissions injects a target-specific reader for the
 // host tool's static allow/deny patterns (e.g. Claude Code's
 // `~/.claude/settings.json` permissions). Returning nil omits the
@@ -267,12 +260,12 @@ func WithStaticPermissions(fn func(cwd string) any) Option {
 	return func(o *runtimeOptions) { o.loadStaticPermissions = fn }
 }
 
-// WithRecentTranscript injects a target-specific transcript reader.
-// Returning nil omits the payload entry. Targets whose transcript
-// format ccgate does not yet model (Codex today) do not pass this
-// option.
-func WithRecentTranscript(fn func(transcriptPath string) any) Option {
-	return func(o *runtimeOptions) { o.loadRecentTranscript = fn }
+// WithConversation injects a target-specific reader for the conversation
+// that led to the operation. The system prompt explains the conversation
+// only when a target has one. Targets whose transcript format ccgate does
+// not read (Codex, Devin) do not pass this option.
+func WithConversation(fn func(transcriptPath string) []prompt.ConversationEntry) Option {
+	return func(o *runtimeOptions) { o.loadConversation = fn }
 }
 
 // WithHookFiles names the settings files that register the hook. See
@@ -478,6 +471,7 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 		"model", p.Model,
 		"timeout_ms", p.TimeoutMS,
 		"system_prompt", p.System,
+		"conversation_bytes", len(p.UserMessage())-len(p.User),
 		"user_message", redactedUserMessage(p.User),
 	)
 
@@ -574,6 +568,10 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 
 	switch res.Output.Behavior {
 	case llm.BehaviorAllow:
+		if !saidByUser(res.Output.UserRequest, p.UserWords) {
+			slog.Warn("allowed at a request the user did not make, falling through")
+			return llm.Decision{}, false, llm.FallthroughKindUnverifiedRequest, res.Output.Reason, "", res.Usage, nil
+		}
 		return llm.Decision{Behavior: llm.BehaviorAllow}, true, "", res.Output.Reason, "", res.Usage, nil
 	case llm.BehaviorDeny:
 		msg := strings.TrimSpace(res.Output.DenyMessage)
@@ -848,7 +846,6 @@ type PromptInput struct {
 	PermissionSuggestions []json.RawMessage `json:"permission_suggestions,omitempty"`
 	Context               Context           `json:"context"`
 	SettingsPermissions   any               `json:"settings_permissions,omitempty"`
-	RecentTranscript      any               `json:"recent_transcript,omitempty"`
 	Model                 string            `json:"model,omitempty"`
 	TurnID                string            `json:"turn_id,omitempty"`
 }
@@ -864,7 +861,7 @@ type Context struct {
 }
 
 func buildPrompt(cfg config.Config, in HookInput, ro runtimeOptions) (llm.Prompt, error) {
-	includeRecentTranscript := ro.hasRecentTranscript && cfg.ShouldIncludeRecentTranscriptInPrompt()
+	includeRecentTranscript := ro.loadConversation != nil && cfg.ShouldIncludeRecentTranscriptInPrompt()
 
 	pi := PromptInput{
 		ToolName:              in.ToolName,
@@ -882,8 +879,9 @@ func buildPrompt(cfg config.Config, in HookInput, ro runtimeOptions) (llm.Prompt
 	if ro.loadStaticPermissions != nil && cfg.ShouldIncludeSettingsPermissionsInPrompt() {
 		pi.SettingsPermissions = ro.loadStaticPermissions(in.Cwd)
 	}
-	if includeRecentTranscript && ro.loadRecentTranscript != nil && in.TranscriptPath != "" {
-		pi.RecentTranscript = ro.loadRecentTranscript(in.TranscriptPath)
+	var conversation []prompt.ConversationEntry
+	if includeRecentTranscript && in.TranscriptPath != "" {
+		conversation = ro.loadConversation(in.TranscriptPath)
 	}
 	user, err := json.MarshalIndent(pi, "", "  ")
 	if err != nil {
@@ -893,19 +891,43 @@ func buildPrompt(cfg config.Config, in HookInput, ro runtimeOptions) (llm.Prompt
 	if ro.promptSection != nil {
 		targetSection = ro.promptSection(cfg)
 	}
-	p := prompt.Build(prompt.Args{
+	p, err := prompt.Build(prompt.Args{
 		TargetName:          ro.targetName,
 		PlanMode:            in.PermissionMode == PermissionModePlan,
 		HasRecentTranscript: includeRecentTranscript,
+		Conversation:        conversation,
 		TargetSection:       targetSection,
 		Allow:               cfg.Allow,
 		Deny:                cfg.Deny,
 		Environment:         cfg.Environment,
 		UserPayload:         string(user),
 	})
+	if err != nil {
+		return llm.Prompt{}, fmt.Errorf("build prompt: %w", err)
+	}
 	p.Model = cfg.Provider.Model
 	p.TimeoutMS = cfg.GetTimeoutMS()
 	return p, nil
+}
+
+// saidByUser reports whether the quote is part of something the user said.
+// Only letters and digits count, because the LLM does not always copy
+// spaces, quotation marks, and other punctuation. An empty quote claims
+// nothing.
+func saidByUser(quote string, words []string) bool {
+	if strings.TrimSpace(quote) == "" {
+		return true
+	}
+	lettersOf := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) {
+				return r
+			}
+			return -1
+		}, s)
+	}
+	quote = lettersOf(quote)
+	return quote != "" && slices.ContainsFunc(words, func(s string) bool { return strings.Contains(lettersOf(s), quote) })
 }
 
 func redactedUserMessage(user string) string {
@@ -921,7 +943,7 @@ func redactedUserMessage(user string) string {
 	// the parsed view -- redact both so file bodies (Edit/Write
 	// content_updates) and Bash arguments (tokens, secrets) never
 	// reach ccgate.log even when the parsed view alone would have.
-	for _, k := range []string{"tool_input", "tool_input_raw", "permission_suggestions", "recent_transcript"} {
+	for _, k := range []string{"tool_input", "tool_input_raw", "permission_suggestions"} {
 		if _, ok := m[k]; ok {
 			m[k] = "[REDACTED]"
 		}
@@ -1123,6 +1145,7 @@ func buildMetricsEntry(
 
 	if usage != nil {
 		entry.InputTokens = usage.InputTokens
+		entry.CachedInputTokens = usage.CachedInputTokens
 		entry.OutputTokens = usage.OutputTokens
 	}
 

@@ -38,6 +38,10 @@ const (
 	// FallthroughKindProtectedFile means that the request writes to a file
 	// ccgate's decisions rest on. Only the user may approve that.
 	FallthroughKindProtectedFile = "protected_file"
+	// FallthroughKindUnverifiedRequest means that the LLM allowed the
+	// operation at the user's request but quoted something the user did
+	// not say. The user has to decide, so no strategy replaces it.
+	FallthroughKindUnverifiedRequest = "unverified_request"
 )
 
 // FallthroughStrategy values control what ccgate does when the LLM

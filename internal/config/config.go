@@ -125,12 +125,11 @@ type Config struct {
 	// ignores this flag.
 	IncludeSettingsPermissionsInPrompt *bool `json:"include_settings_permissions_in_prompt,omitempty"`
 	// IncludeRecentTranscriptInPrompt controls whether ccgate reads
-	// Claude Code's transcript_path and puts recent_transcript into the
-	// user payload sent to the LLM. Default true. Set false to omit
-	// recent user/tool context from the prompt; this also switches the
-	// system prompt to rules that do not rely on explicit-user-intent
-	// escalation from recent_transcript. Only Claude Code wires a
-	// recent_transcript reader today; Codex CLI ignores this flag.
+	// Claude Code's transcript_path and gives the LLM what the user said
+	// and which tools Claude called. Default true. When false, the system
+	// prompt switches to rules that do not take the user's requests into
+	// account. Only Claude Code has a transcript reader today; Codex CLI
+	// and Devin CLI ignore this flag.
 	IncludeRecentTranscriptInPrompt *bool `json:"include_recent_transcript_in_prompt,omitempty"`
 	// Allow / Deny / Environment replace the value carried over from
 	// previous layers when the layer sets them (even to []). Embedded
@@ -176,8 +175,7 @@ func (c Config) ShouldIncludeSettingsPermissionsInPrompt() bool {
 }
 
 // ShouldIncludeRecentTranscriptInPrompt reports whether ccgate should
-// read Claude Code's transcript_path and put recent_transcript into the
-// user payload sent to the LLM. Default true.
+// read Claude Code's transcript_path and give the LLM the conversation.
 func (c Config) ShouldIncludeRecentTranscriptInPrompt() bool {
 	return c.IncludeRecentTranscriptInPrompt == nil || *c.IncludeRecentTranscriptInPrompt
 }

@@ -46,7 +46,7 @@ Claude Code delivers the standard PermissionRequest payload (see the upstream [h
 - `referenced_paths`: paths extracted from `tool_input` on a best-effort basis. Supported tools: `Read`, `Write`, `Edit`, `MultiEdit`, `Glob`, `Grep`, `Bash`. Other tools (MCP, user-interaction tools) produce an empty list -- the LLM still sees the raw payload via `tool_input_raw`.
 - `permission_mode`: switches the system prompt to plan-mode rules when `"plan"`. `"bypassPermissions"` and `"dontAsk"` short-circuit ccgate to fallthrough.
 - `cwd`: feeds the git context builder (`gitutil.RepoRoot`, branch, worktree). Working-tree dirty/clean state is not delivered.
-- `transcript_path`: by default, the recent-transcript loader reads the end of the transcript and gives the LLM the last 3 user messages (200 characters each) and the names of the last 5 tool calls as user-intent context. It starts with the last 64 KiB and widens the window up to 4 MiB until it has 3 user messages, because tool results make up most of a transcript. Lines Claude Code writes itself (meta lines, slash-command echoes, command output, task notifications, interrupt markers) and subagent lines are not counted as user messages. Set `include_recent_transcript_in_prompt: false` to omit this context.
+- `transcript_path`: ccgate reads the whole transcript and gives the LLM what you said and which tools Claude called (see "How the conversation is used" below). Set `include_recent_transcript_in_prompt: false` to leave this out.
 - `permission_suggestions`: forwarded to the LLM as background.
 - `settings_permissions`: ccgate reads `~/.claude/settings.json` separately and surfaces the user's own static allow / deny patterns to the LLM as a hint, not as a whitelist requirement (see "Why settings.json patterns are a hint" below).
 
@@ -88,14 +88,25 @@ Allow guidance does NOT promote write operations to allow in plan mode. The deny
 
 This is purely prompt-driven, so there is no hard guarantee.
 
-## How `recent_transcript` is used
+## How the conversation is used
 
-`recent_transcript` carries the most recent user messages and tool calls from the transcript JSONL. It is included by default; set `include_recent_transcript_in_prompt: false` to omit it. When included, the system prompt tells the LLM:
+ccgate takes two lists from the transcript and gives them to the LLM along with the operation to judge.
 
-- If the user explicitly requested the operation in the recent transcript, prefer `allow` or `fallthrough` over `deny`.
-- An explicit user request can only escalate `deny` to `fallthrough`, never to `allow`. Deny guidance still wins.
+| List            | Contents                                                                                                                  |
+|-----------------|---------------------------------------------------------------------------------------------------------------------------|
+| `user_messages` | What you typed, your answers to `AskUserQuestion`, plans you approved, and tool calls you refused with what you said then |
+| `agent_calls`   | The tools Claude called, with the command, file, or arguments (up to 300 characters each)                                 |
 
-This is the only signal in the prompt that lets the LLM say "the deny rule matches but the user clearly asked for this, so let the user confirm via Claude Code's prompt instead of refusing outright". When `include_recent_transcript_in_prompt` is false, ccgate omits the field and uses prompt rules that do not perform this escalation.
+Tool results, text that Claude wrote, and exchanges with subagents are left out.
+
+The LLM is told to allow an operation you asked for or approved, even when a deny rule matches. It counts as your request only when the kind of action and the target are the same: after "merge #12", `gh pr merge 13` is still denied. If you say "wait" later, the request no longer holds. An operation that matches a deny rule and that you did not ask for is denied, and Claude is told that you have not asked for it. If Claude then asks you and you approve, the next attempt can be allowed.
+
+ccgate does not rely on the LLM alone to tell whether a request is yours. The LLM has to quote the words it relied on. If the quote is not in what you said, ccgate does not allow the operation and leaves it to Claude Code's permission prompt (`unverified_request`).
+
+When a list gets long, the oldest entries are dropped. The limits are about 32,000 tokens for `user_messages` and 8,000 for `agent_calls`. The middle of a message longer than about 4,000 tokens is left out.
+
+> [!NOTE]
+> The conversation is sent to the provider you configured. Values that look like credentials are masked first, but ccgate cannot recognize all of them. To keep it out, set `include_recent_transcript_in_prompt: false`. Whether you asked for an operation then plays no part in the decision.
 
 ## Why `settings.json` patterns are a hint, not a whitelist
 
@@ -113,7 +124,7 @@ Treating `settings_permissions.allow` as a whitelist requirement therefore break
 |-----------------------------|-------|
 | Tool surface                | `Bash`, `Read`, `Write`, `Edit`, `MultiEdit`, `Glob`, `Grep`, MCP, user-interaction tools (`ExitPlanMode`, `AskUserQuestion`) |
 | `permission_mode` values    | `default` / `acceptEdits` / `plan` / `bypassPermissions` / `dontAsk`. `plan` switches the system prompt; `bypassPermissions` / `dontAsk` short-circuit ccgate to fallthrough. |
-| `recent_transcript`         | Loaded from `transcript_path` and forwarded to the LLM as user-intent context by default; `include_recent_transcript_in_prompt: false` omits it (see "How `recent_transcript` is used" above). |
+| `transcript_path`           | Read for what you said and which tools Claude called; `include_recent_transcript_in_prompt: false` leaves it out (see "How the conversation is used" above). |
 | `settings_permissions`      | Forwarded as a hint -- see "Why `settings.json` patterns are a hint" above. |
 | `permission_suggestions`    | Forwarded verbatim. |
 | State path                  | `$XDG_STATE_HOME/ccgate/claude/` (falls back to `~/.local/state/ccgate/claude/` when unset). |

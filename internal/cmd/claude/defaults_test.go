@@ -84,7 +84,7 @@ func TestDefaultsJsonnetStructure(t *testing.T) {
 	}
 }
 
-func TestDefaultsDenyGuidanceDoesNotMentionRecentTranscript(t *testing.T) {
+func TestDefaultsDenyGuidanceDoesNotDependOnTheConversation(t *testing.T) {
 	t.Parallel()
 
 	vm := jsonnet.MakeVM()
@@ -101,8 +101,8 @@ func TestDefaultsDenyGuidanceDoesNotMentionRecentTranscript(t *testing.T) {
 	}
 
 	for _, rule := range got.Deny {
-		if strings.Contains(rule, "recent_transcript") {
-			t.Fatalf("embedded deny guidance must not depend on optional recent_transcript payload field: %q", rule)
+		if strings.Contains(rule, "recent_transcript") || strings.Contains(rule, "user_messages") {
+			t.Fatalf("embedded deny guidance must not depend on the optional conversation: %q", rule)
 		}
 	}
 }

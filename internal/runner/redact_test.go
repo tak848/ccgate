@@ -25,12 +25,15 @@ func TestRedactedUserMessageStripsSensitivePayloads(t *testing.T) {
   "tool_input": {"file_path": "secrets.txt", "content": "` + sentinel + `"},
   "tool_input_raw": {"file_path": "secrets.txt", "content": "` + sentinel + `"},
   "permission_suggestions": ["` + sentinel + `"],
-  "recent_transcript": {"entries": ["` + sentinel + `"]},
   "context": {"cwd": "/work/repo"}
 }`
 	// Go through prompt.Build so the test sees the user message in the
 	// exact shape decide() logs.
-	user := prompt.Build(prompt.Args{UserPayload: payload}).User
+	p, err := prompt.Build(prompt.Args{UserPayload: payload})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	user := p.User
 
 	got := redactedUserMessage(user)
 

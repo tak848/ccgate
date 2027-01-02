@@ -40,7 +40,7 @@ func orderedKeys(t *testing.T, obj json.RawMessage) []string {
 
 // TestOutputSchemaWireOrder marshals the schema through the OpenAI SDK's
 // own encoder (the ResponseFormatJSONSchema path used by Decide) and
-// asserts the property order survives as reason, behavior, deny_message.
+// asserts the property order survives as reason, user_request, behavior, deny_message.
 // This guards against an SDK upgrade changing how it serializes the
 // json.RawMessage schema value, which would silently revert order to
 // alphabetical and reintroduce decide-before-reason.
@@ -69,7 +69,7 @@ func TestOutputSchemaWireOrder(t *testing.T) {
 	}
 
 	got := orderedKeys(t, format.Schema.Properties)
-	want := []string{"reason", "behavior", "deny_message"}
+	want := []string{"reason", "user_request", "behavior", "deny_message"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("wire property order = %v, want %v\npayload: %s", got, want, wire)
 	}
