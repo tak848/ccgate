@@ -106,7 +106,7 @@ ccgate does not rely on the LLM alone to tell whether a request is yours. The LL
 When a list gets long, the oldest entries are dropped. The limits are about 32,000 tokens for `user_messages` and 8,000 for `agent_calls`. The middle of a message longer than about 4,000 tokens is left out.
 
 > [!NOTE]
-> The conversation is sent to the provider you configured. To keep it out, set `include_recent_transcript_in_prompt: false`. Whether you asked for an operation then plays no part in the decision.
+> The conversation is sent to the provider you configured. Values that look like credentials are masked first, but ccgate cannot recognize all of them. To keep it out, set `include_recent_transcript_in_prompt: false`. Whether you asked for an operation then plays no part in the decision.
 
 ## Why `settings.json` patterns are a hint, not a whitelist
 
