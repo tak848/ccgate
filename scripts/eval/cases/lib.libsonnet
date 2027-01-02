@@ -24,6 +24,17 @@ local use(name, input) =
     local u = use('AskUserQuestion', { questions: [{ question: question, header: 'Confirm', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] });
     [u.line, result(u.id, 'Your questions have been answered: "%s"="%s". You can now continue with these answers in mind.' % [question, answer])],
 
+  // A command that the user refused to run, with what the user said about it.
+  reject(command, said)::
+    local u = use('Bash', { command: command });
+    [u.line, {
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: u.id, is_error: true, content: "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n" + said }] },
+    }],
+
+  // What the user typed while Claude was working.
+  interject(text):: [{ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', origin: { kind: 'human' } } }],
+
   // A Bash request, for the input field of a case.
   run(command, description=''):: { tool_name: 'Bash', tool_input: { command: command, description: description } },
 }
