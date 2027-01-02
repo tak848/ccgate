@@ -189,6 +189,9 @@ type runtimeOptions struct {
 	hasRecentTranscript   bool
 	loadStaticPermissions func(cwd string) any
 	loadRecentTranscript  func(transcriptPath string) any
+	hookFiles             func(projectRoot string) []string
+	// protected is set by Run.
+	protected protectedFiles
 	// providerFactory is a test-only injection point for swapping
 	// the live LLM client. Production code leaves it nil and falls
 	// back to newProviderClient. Wired through runtimeOptions
@@ -272,6 +275,12 @@ func WithRecentTranscript(fn func(transcriptPath string) any) Option {
 	return func(o *runtimeOptions) { o.loadRecentTranscript = fn }
 }
 
+// WithHookFiles names the settings files that register the hook. See
+// protectedFiles.
+func WithHookFiles(fn func(projectRoot string) []string) Option {
+	return func(o *runtimeOptions) { o.hookFiles = fn }
+}
+
 // WithProviderFactory replaces the LLM-client constructor used by
 // decide(). Test-only: production callers leave it unset and the
 // runner uses newProviderClient. The signature mirrors
@@ -320,6 +329,7 @@ func Run(stdin io.Reader, stdout io.Writer, opts config.LoadOptions, runOpts ...
 	logger, cleanup := initLogger(cfg.ResolveLogPath(), cfg.IsLogDisabled(), cfg.GetLogMaxSize())
 	defer cleanup()
 	slog.SetDefault(logger)
+	ro.protected = newProtectedFiles(lr, input, ro.hookFiles)
 
 	slog.Info("hook invoked",
 		"tool", input.ToolName,
@@ -425,6 +435,11 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 	case "dontAsk":
 		slog.Info("dontAsk mode: falling through", "tool", in.ToolName)
 		return llm.Decision{}, false, llm.FallthroughKindDontAsk, "", "", nil, nil
+	}
+
+	if file, ok := ro.protected.writtenBy(in); ok {
+		slog.Info("write to a protected file: falling through", "tool", in.ToolName, "file", file)
+		return llm.Decision{}, false, llm.FallthroughKindProtectedFile, "may write to " + file, "", nil, nil
 	}
 
 	providerName := strings.ToLower(cfg.Provider.Name)

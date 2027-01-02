@@ -35,6 +35,9 @@ const (
 	FallthroughKindCredentialUnavailable = "credential_unavailable" //nolint:gosec // metrics classifier value, not a credential
 	FallthroughKindLLM                   = "llm"
 	FallthroughKindAPIUnusable           = "api_unusable"
+	// FallthroughKindProtectedFile means that the request writes to a file
+	// ccgate's decisions rest on. Only the user may approve that.
+	FallthroughKindProtectedFile = "protected_file"
 )
 
 // FallthroughStrategy values control what ccgate does when the LLM

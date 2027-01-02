@@ -100,10 +100,24 @@ Only LLM-driven uncertainty is affected. The runtime-mode fallthroughs continue 
 - `provider.name` is not one of `anthropic` / `openai` / `gemini` (`unknown_provider`)
 - Claude `permission_mode == "bypassPermissions"` or `"dontAsk"`
 - `tool_name` in `{ExitPlanMode, AskUserQuestion}` (Claude) or `{exit_plan_mode, ask_user_question}` (Devin) — user-interaction tools
+- The request writes to one of ccgate's [own files](#writes-that-always-go-to-you) (`protected_file`)
 
 This is intentional: `allow` is meant to keep autonomous runs moving when the LLM hesitated, not to silently auto-approve a request the LLM never actually classified.
 
 You can audit how often each strategy fired through the metrics output (see below): the `forced_allow` / `forced_deny` columns count exactly the cases where `fallthrough_strategy` flipped an LLM `fallthrough` into a fixed verdict.
+
+## Writes that always go to you
+
+ccgate neither allows nor denies a request that writes to the files its decisions rest on. The AI tool asks you instead, whatever the rules and `fallthrough_strategy` say:
+
+- the config files that ccgate reads for this project, including the ones they import
+- the settings files that register the hook
+- the transcript of the session
+- the log and the metrics
+
+Symlinks are followed. For shell commands, ccgate looks at redirections, at the arguments of commands that can change a file, and at inline code for `bash`, `python`, and similar. Reading these files is judged like any other request.
+
+A write that cannot be seen in the command, such as one inside a script file, is not noticed. Neither is anything in a mode where the AI tool does not call ccgate.
 
 ## Metrics output
 

@@ -114,7 +114,24 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 		runner.WithCacheTarget("devin"),
 		runner.WithCwdEnv("DEVIN_PROJECT_DIR"),
 		runner.WithOutputEncoder(encodeOutput),
+		runner.WithHookFiles(hookFiles),
 	)
+}
+
+// hookFiles lists the files Devin reads hooks from, which include the
+// Claude Code settings.
+func hookFiles(projectRoot string) []string {
+	files := []string{
+		filepath.Join(projectRoot, ".devin", "hooks.v1.json"),
+		filepath.Join(projectRoot, ".devin", "config.json"),
+		filepath.Join(projectRoot, ".devin", "config.local.json"),
+		filepath.Join(projectRoot, ".claude", "settings.json"),
+		filepath.Join(projectRoot, ".claude", "settings.local.json"),
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(configDir(home), "config.json"), filepath.Join(home, ".claude", "settings.json"))
+	}
+	return files
 }
 
 // InitOptions describes how `ccgate devin init` should output the

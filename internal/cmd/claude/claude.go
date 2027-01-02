@@ -111,7 +111,20 @@ func Run(stdin io.Reader, stdout io.Writer) int {
 		runner.WithHasRecentTranscript(true),
 		runner.WithStaticPermissions(staticPermissionsHook),
 		runner.WithRecentTranscript(recentTranscriptHook),
+		runner.WithHookFiles(hookFiles),
 	)
+}
+
+// hookFiles lists the settings files Claude Code reads hooks from.
+func hookFiles(projectRoot string) []string {
+	files := []string{
+		filepath.Join(projectRoot, ".claude", "settings.json"),
+		filepath.Join(projectRoot, ".claude", "settings.local.json"),
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".claude", "settings.json"))
+	}
+	return files
 }
 
 func staticPermissionsHook(cwd string) any {

@@ -100,10 +100,24 @@ LLM は `allow` / `deny` / `fallthrough` のいずれかを返します。`fallt
 - `provider.name` が `anthropic` / `openai` / `gemini` のいずれでもない (`unknown_provider`)
 - Claude `permission_mode == "bypassPermissions"` または `"dontAsk"`
 - Claude `tool_name` が `{ExitPlanMode, AskUserQuestion}`、Devin `tool_name` が `{exit_plan_mode, ask_user_question}` (ユーザーインタラクション専用 tool)
+- ccgate [自身のファイル](#必ずユーザーに確認する書き込み)への書き込み (`protected_file`)
 
 これは意図的: `allow` は「LLM が躊躇したら自律実行を進める」用途であり、「LLM が判定すらしてないリクエストを silent に通す」用途ではありません。
 
 各 strategy がどれだけ発火したかは metrics 出力で監査可能 (後述)。`forced_allow` / `forced_deny` 列が、まさに `fallthrough_strategy` が LLM `fallthrough` を allow/deny に flip したケース数です。
+
+## 必ずユーザーに確認する書き込み
+
+ccgate は自身の判定に関わるファイルへの書き込みを許可も拒否もしません。ルールや `fallthrough_strategy` に関係なく、AI ツールがユーザーに確認します。対象は次のファイルです。
+
+- そのプロジェクトで ccgate が読む設定ファイルと、その設定ファイルが import しているファイル
+- hook を登録している設定ファイル
+- セッションの transcript
+- ログとメトリクス
+
+symlink はリンク先までたどります。シェルコマンドでは、リダイレクト先、ファイルを変更しうるコマンドの引数、`bash` や `python` などに渡すインラインのコードを調べます。対象のファイルを読むだけの操作はほかの操作と同じように判定します。
+
+スクリプトファイルの中での書き込みなど、コマンドから分からないものは検出できません。AI ツールが ccgate を呼ばないモードでの操作も対象外です。
 
 ## メトリクス出力
 
