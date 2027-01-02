@@ -279,8 +279,9 @@ LLM が判定に自信を持てないと `fallthrough` を返し、上流ツー�
 ## ログとメトリクス
 
 - ログ: `$XDG_STATE_HOME/ccgate/<target>/ccgate.log` (未設定なら `~/.local/state/ccgate/<target>/`)
+- システムプロンプト: ログファイルと同じ場所の `prompts/` に、内容ごとに 1 ファイル。ログからは `system_prompt_file` で参照する。
 - メトリクス: `$XDG_STATE_HOME/ccgate/<target>/metrics.jsonl`
-- 両ファイルとも `_max_size` 閾値でローテーション。
+- ログとメトリクスは `_max_size` 閾値でローテーション。
 
 ```bash
 ccgate claude metrics                 # 直近 7 日、TTY テーブル

@@ -281,8 +281,9 @@ When the LLM is not confident enough to decide, ccgate returns `fallthrough` and
 ## Logging and metrics
 
 - Logs: `$XDG_STATE_HOME/ccgate/<target>/ccgate.log` (or `~/.local/state/ccgate/<target>/` when unset).
+- System prompts: `prompts/` next to the log file, one file for each distinct prompt. The log refers to them in `system_prompt_file`.
 - Metrics: `$XDG_STATE_HOME/ccgate/<target>/metrics.jsonl`.
-- Both rotate on a configurable `_max_size` threshold.
+- Logs and metrics rotate on a configurable `_max_size` threshold.
 
 ```bash
 ccgate claude metrics                 # last 7 days, TTY table

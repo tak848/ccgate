@@ -462,7 +462,7 @@ func decide(ctx context.Context, cfg config.Config, in HookInput, ro runtimeOpti
 		"provider", cfg.Provider.Name,
 		"model", p.Model,
 		"timeout_ms", p.TimeoutMS,
-		"system_prompt", p.System,
+		"system_prompt_file", saveSystemPrompt(cfg, p.System),
 		"user_message", redactedUserMessage(p.User),
 	)
 
